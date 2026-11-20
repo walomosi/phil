@@ -1,0 +1,1208 @@
+{
+  "BPMList": [
+    {
+      "bpm": 174.0,
+      "startTime": [
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "META": {
+    "RPEVersion": 160,
+    "offset": 0,
+    "name": "PhiL demo",
+    "id": "phil",
+    "song": "base.mp3",
+    "background": "background.png",
+    "composer": "someone",
+    "charter": "you",
+    "level": "15"
+  },
+  "chartTime": 0.0,
+  "judgeLineGroup": [],
+  "judgeLineList": [
+    {
+      "Group": 0,
+      "Name": "L0",
+      "Texture": "line.png",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "eventLayers": [
+        {
+          "moveXEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                1,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                1,
+                0,
+                1
+              ],
+              "endTime": [
+                3,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                3,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            }
+          ],
+          "moveYEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                1,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                1,
+                0,
+                1
+              ],
+              "endTime": [
+                3,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": -342.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                3,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": -342.0,
+              "end": -342.0,
+              "easingType": 1
+            }
+          ],
+          "rotateEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                4,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                4,
+                0,
+                1
+              ],
+              "endTime": [
+                6,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 90.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                6,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 90.0,
+              "end": 90.0,
+              "easingType": 1
+            }
+          ],
+          "alphaEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 255.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 255.0,
+              "end": 255.0,
+              "easingType": 1
+            }
+          ]
+        }
+      ],
+      "father": -1,
+      "isCover": 0,
+      "notes": [
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            0,
+            0,
+            1
+          ],
+          "endTime": [
+            0,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 3,
+          "above": 1,
+          "startTime": [
+            0,
+            0,
+            1
+          ],
+          "endTime": [
+            0,
+            0,
+            1
+          ],
+          "positionX": 607.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 4,
+          "above": 1,
+          "startTime": [
+            0,
+            0,
+            1
+          ],
+          "endTime": [
+            0,
+            0,
+            1
+          ],
+          "positionX": -607.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 2,
+          "above": 1,
+          "startTime": [
+            0,
+            0,
+            1
+          ],
+          "endTime": [
+            2,
+            0,
+            1
+          ],
+          "positionX": -405.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            1,
+            0,
+            1
+          ],
+          "endTime": [
+            1,
+            0,
+            1
+          ],
+          "positionX": -270.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            1,
+            0,
+            1
+          ],
+          "endTime": [
+            1,
+            0,
+            1
+          ],
+          "positionX": 270.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 4,
+          "above": 1,
+          "startTime": [
+            1,
+            0,
+            1
+          ],
+          "endTime": [
+            1,
+            0,
+            1
+          ],
+          "positionX": -621.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 4,
+          "above": 1,
+          "startTime": [
+            1,
+            0,
+            1
+          ],
+          "endTime": [
+            1,
+            0,
+            1
+          ],
+          "positionX": 621.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 3,
+          "above": 2,
+          "startTime": [
+            2,
+            0,
+            1
+          ],
+          "endTime": [
+            2,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            2,
+            0,
+            1
+          ],
+          "endTime": [
+            2,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 1,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            3,
+            0,
+            1
+          ],
+          "endTime": [
+            3,
+            0,
+            1
+          ],
+          "positionX": -472.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            3,
+            0,
+            1
+          ],
+          "endTime": [
+            3,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            3,
+            0,
+            1
+          ],
+          "endTime": [
+            3,
+            0,
+            1
+          ],
+          "positionX": 472.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        }
+      ],
+      "numOfNotes": 13,
+      "zOrder": 0
+    },
+    {
+      "Group": 0,
+      "Name": "L1",
+      "Texture": "line.png",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "eventLayers": [
+        {
+          "moveXEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                4,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                4,
+                0,
+                1
+              ],
+              "endTime": [
+                5,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": -405.0,
+              "easingType": 4
+            },
+            {
+              "startTime": [
+                5,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": -405.0,
+              "end": -405.0,
+              "easingType": 1
+            }
+          ],
+          "moveYEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                4,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                4,
+                0,
+                1
+              ],
+              "endTime": [
+                5,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 270.0,
+              "easingType": 5
+            },
+            {
+              "startTime": [
+                5,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 270.0,
+              "end": 270.0,
+              "easingType": 1
+            }
+          ],
+          "alphaEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                12,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                0,
+                1
+              ],
+              "endTime": [
+                12,
+                10,
+                128
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                12,
+                10,
+                128
+              ],
+              "endTime": [
+                12,
+                20,
+                128
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                20,
+                128
+              ],
+              "endTime": [
+                12,
+                31,
+                128
+              ],
+              "start": 12.08,
+              "end": 255.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                31,
+                128
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 255.0,
+              "end": 255.0,
+              "easingType": 1
+            }
+          ]
+        }
+      ],
+      "father": -1,
+      "isCover": 0,
+      "notes": [
+        {
+          "type": 4,
+          "above": 1,
+          "startTime": [
+            4,
+            0,
+            1
+          ],
+          "endTime": [
+            4,
+            0,
+            1
+          ],
+          "positionX": -540.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 4,
+          "above": 1,
+          "startTime": [
+            4,
+            0,
+            1
+          ],
+          "endTime": [
+            4,
+            0,
+            1
+          ],
+          "positionX": 540.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 2,
+          "above": 1,
+          "startTime": [
+            6,
+            0,
+            1
+          ],
+          "endTime": [
+            7,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        }
+      ],
+      "numOfNotes": 3,
+      "zOrder": 10
+    },
+    {
+      "Group": 0,
+      "Name": "L2",
+      "Texture": "line.png",
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "eventLayers": [
+        {
+          "rotateEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                8,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                8,
+                0,
+                1
+              ],
+              "endTime": [
+                8,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                8,
+                0,
+                1
+              ],
+              "endTime": [
+                10,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                10,
+                0,
+                1
+              ],
+              "endTime": [
+                12,
+                0,
+                1
+              ],
+              "start": 8.0,
+              "end": 180.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                12,
+                0,
+                1
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 180.0,
+              "end": 180.0,
+              "easingType": 1
+            }
+          ],
+          "alphaEvents": [
+            {
+              "startTime": [
+                -1000000,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                0,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                0,
+                0,
+                1
+              ],
+              "endTime": [
+                8,
+                0,
+                1
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                8,
+                0,
+                1
+              ],
+              "endTime": [
+                8,
+                64,
+                128
+              ],
+              "start": 0.0,
+              "end": 255.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                8,
+                64,
+                128
+              ],
+              "endTime": [
+                12,
+                0,
+                1
+              ],
+              "start": 255.0,
+              "end": 255.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                0,
+                1
+              ],
+              "endTime": [
+                12,
+                10,
+                128
+              ],
+              "start": 8.5,
+              "end": 0.0,
+              "easingType": 6
+            },
+            {
+              "startTime": [
+                12,
+                10,
+                128
+              ],
+              "endTime": [
+                12,
+                20,
+                128
+              ],
+              "start": 0.0,
+              "end": 0.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                20,
+                128
+              ],
+              "endTime": [
+                12,
+                31,
+                128
+              ],
+              "start": 12.08,
+              "end": 255.0,
+              "easingType": 1
+            },
+            {
+              "startTime": [
+                12,
+                31,
+                128
+              ],
+              "endTime": [
+                100000,
+                0,
+                1
+              ],
+              "start": 255.0,
+              "end": 255.0,
+              "easingType": 1
+            }
+          ]
+        }
+      ],
+      "father": 1,
+      "isCover": 0,
+      "notes": [
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            8,
+            0,
+            1
+          ],
+          "endTime": [
+            8,
+            0,
+            1
+          ],
+          "positionX": -337.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 1,
+          "above": 1,
+          "startTime": [
+            8,
+            0,
+            1
+          ],
+          "endTime": [
+            8,
+            0,
+            1
+          ],
+          "positionX": 337.5,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        },
+        {
+          "type": 3,
+          "above": 1,
+          "startTime": [
+            9,
+            0,
+            1
+          ],
+          "endTime": [
+            9,
+            0,
+            1
+          ],
+          "positionX": 0.0,
+          "isFake": 0,
+          "speed": 1.0,
+          "size": 1.0,
+          "alpha": 255,
+          "visibleTime": 999999.0,
+          "yOffset": 0.0
+        }
+      ],
+      "numOfNotes": 3,
+      "zOrder": 20
+    }
+  ],
+  "timeTags": [],
+  "xybind": false
+}
