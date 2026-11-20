@@ -112,7 +112,7 @@ lin 1    o 2     i 3     oq 4    iq 5
 ios 6    ioq 7   oc 8    ic 9    oqt 10
 iqt 11   ioc 12  ioqt 13 oq5 14  iq5 15
 oe 16    ie 17   ocir 18 icir 19 ob 20
-ib 21    ioic 22 iob 23  oel 24  iel 25
+ib 21    iocir 22 iob 23  oel 24  iel 25
 obn 26   ibn 27  iobn 28 ioel 29
 ```
 
