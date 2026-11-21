@@ -6,35 +6,52 @@
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d1014; color: #dfe6ee; font: 13px/1.5 "Segoe UI", system-ui, sans-serif; }
-  header { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #151a21; border-bottom: 1px solid #232b35; flex-wrap: wrap; }
+  header { display: flex; gap: 8px; align-items: center; padding: 7px 12px; background: #151a21; border-bottom: 1px solid #232b35; flex-wrap: wrap; }
   header button { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
   header button:hover { background: #2a3542; }
+  header button.on { background: #2d4a63; border-color: #3f6b8e; }
   header .ghost { background: transparent; }
+  header label { color: #8fa3b8; }
   main { display: flex; height: calc(100vh - 92px); }
   #stage { flex: 1; width: 100%; height: 100%; display: block; background: #0b0e12; cursor: crosshair; }
-  aside { width: 300px; border-left: 1px solid #232b35; padding: 10px; overflow: auto; background: #11161d; }
-  aside h3 { font-size: 12px; color: #8fa3b8; margin: 12px 0 6px; font-weight: 600; }
-  .row { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+  aside { width: 312px; border-left: 1px solid #232b35; padding: 8px 10px; overflow: auto; background: #11161d; }
+  aside h3 { font-size: 12px; color: #8fa3b8; margin: 10px 0 5px; font-weight: 600; display: flex; justify-content: space-between; }
+  aside h3 button { font-size: 11px; padding: 1px 6px; }
+  .row { padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row:hover { background: #1b232d; }
   .row.active { background: #24313f; }
-  footer { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #151a21; border-top: 1px solid #232b35; }
+  footer { display: flex; gap: 10px; align-items: center; padding: 7px 12px; background: #151a21; border-top: 1px solid #232b35; }
   footer input[type=range] { flex: 1; }
-  #status { color: #8fa3b8; min-width: 260px; }
-  select { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 3px 6px; }
+  #status { color: #8fa3b8; min-width: 240px; }
+  select { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 3px 5px; }
 </style>
 </head>
 <body>
 <header>
-  <strong>PhiL 编谱器</strong>
+  <strong>PhiL</strong>
   <span id="file"></span>
+  <button id="newChart" class="ghost">新建</button>
+  <label>类型</label>
   <select id="type">
-    <option value="1">Q 蓝 Tap</option>
-    <option value="4">W 黄 Drag</option>
-    <option value="3">E 红 Flick</option>
-    <option value="2">R 蓝 Hold</option>
+    <option value="1">Q Tap</option>
+    <option value="4">W Drag</option>
+    <option value="3">E Flick</option>
+    <option value="2">R Hold</option>
   </select>
-  <button id="save">保存回 .phil</button>
-  <button id="export" class="ghost">导出 Phira 包</button>
+  <label>网格</label>
+  <select id="snap">
+    <option value="0">不限</option>
+    <option value="1">1 拍</option>
+    <option value="0.5">1/2</option>
+    <option value="0.25" selected>1/4</option>
+    <option value="0.125">1/8</option>
+    <option value="0.0625">1/16</option>
+  </select>
+  <label>事件层</label>
+  <select id="layer"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select>
+  <button id="play">播放</button>
+  <button id="save">保存</button>
+  <button id="export" class="ghost">导出 Phira</button>
   <button id="undo" class="ghost">撤销</button>
   <span id="status">载入中…</span>
 </header>
@@ -43,21 +60,22 @@
   <aside>
     <h3>判定线</h3>
     <div id="lines"></div>
-    <h3>当前线的事件</h3>
+    <h3>BPM <button id="addBpm" class="ghost">+ 变速</button></h3>
+    <div id="bpms"></div>
+    <h3>当前线事件 <span id="layerTag"></span></h3>
     <div id="events"></div>
-    <h3>选区</h3>
+    <h3>选区 <button id="mirror" class="ghost">镜像</button></h3>
     <div id="pick">没选中东西</div>
   </aside>
 </main>
 <footer>
   <span id="beatLabel">0 拍</span>
-  <input id="seek" type="range" min="0" max="1" step="0.001" value="0">
+  <input id="seek" type="range" min="0" max="1" step="0.0001" value="0">
   <span id="timeLabel"></span>
 </footer>
 <script>
 const STAGE_W = 1350, STAGE_H = 900;
-const NOTES_COLOR = { 1: '#4aa8ff', 4: '#ffcc44', 3: '#ff4d6d', 2: '#7bd7ff' };
-
+const NOTE_COLOR = { 1: '#4aa8ff', 4: '#ffcc44', 3: '#ff4d6d', 2: '#7bd7ff' };
 const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d');
 const seek = document.getElementById('seek');
@@ -65,19 +83,34 @@ const statusLabel = document.getElementById('status');
 
 let chart = null;
 let beat = 0;
-let chartEndBeat = 1;
-let selection = null;
+let endBeat = 1;
+let linePick = 0;
+let selected = [];
 let drag = null;
+let marquee = null;
+let playing = false;
+let lastTick = 0;
+let clipboard = null;
 let undoStack = [];
 
-function beatValue(arr) { return arr[0] + arr[1] / (arr[2] || 1); }
-function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
+const beatValue = (arr) => arr[0] + arr[1] / (arr[2] || 1);
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
 function timeArray(value) {
   const whole = Math.floor(value);
   const num = Math.round((value - whole) * 128);
   if (num >= 128) return [whole + 1, 0, 1];
   return num ? [whole, num, 128] : [whole, 0, 1];
+}
+
+function gridStep() {
+  return Number(document.getElementById('snap').value) || 0;
+}
+
+function snapBeat(value) {
+  const step = gridStep();
+  if (!step) return Math.max(0, value);
+  return Math.max(0, Math.round(value / step) * step);
 }
 
 function chartTail() {
@@ -88,7 +121,7 @@ function chartTail() {
       Object.values(layer).forEach((events) => {
         (events || []).forEach((ev) => {
           const t1 = beatValue(ev.endTime);
-          if (t1 < 1000) tail = Math.max(tail, t1);
+          if (t1 < 9000) tail = Math.max(tail, t1);
         });
       });
     });
@@ -117,6 +150,19 @@ function secondsAtBeat(target) {
   return seconds;
 }
 
+function beatAtSeconds(seconds) {
+  const points = bpmSegments();
+  let rest = Math.max(0, seconds);
+  for (let i = 0; i < points.length; i += 1) {
+    const begin = points[i].at;
+    const end = i + 1 < points.length ? points[i + 1].at : Infinity;
+    const span = (end - begin) * 60 / points[i].bpm;
+    if (rest <= span) return begin + rest * points[i].bpm / 60;
+    rest -= span;
+  }
+  return points[points.length - 1].at;
+}
+
 function eventValue(events, at) {
   let value = 0;
   for (const ev of events || []) {
@@ -130,16 +176,26 @@ function eventValue(events, at) {
   return value;
 }
 
-function lineAt(index, at) {
+function lineState(index, at) {
   const line = chart.judgeLineList[index];
   const layer = (line.eventLayers && line.eventLayers[0]) || {};
   const alphaEvents = layer.alphaEvents || [];
-  return {
+  const scale = ((line.extended && line.extended.scaleXEvents) || []).length
+    ? eventValue(line.extended.scaleXEvents, at) : 1;
+  const state = {
     x: STAGE_W / 2 + eventValue(layer.moveXEvents, at),
     y: STAGE_H / 2 - eventValue(layer.moveYEvents, at),
-    rot: eventValue(layer.rotateEvents, at),
+    rot: -eventValue(layer.rotateEvents, at),
     alpha: alphaEvents.length ? clamp(eventValue(alphaEvents, at), 0, 255) : 255,
+    scale,
   };
+  if (line.father >= 0 && chart.judgeLineList[line.father]) {
+    const parent = lineState(line.father, at);
+    state.x += parent.x - STAGE_W / 2;
+    state.y += parent.y - STAGE_H / 2;
+    if (line.rotateWithFather) state.rot += parent.rot;
+  }
+  return state;
 }
 
 function covering(events, at) {
@@ -152,48 +208,65 @@ function covering(events, at) {
 }
 
 function drawLine(index) {
-  const state = lineAt(index, beat);
-  const half = STAGE_W * 0.36;
+  const state = lineState(index, beat);
+  const half = STAGE_W * 0.36 * state.scale;
   ctx.save();
   ctx.translate(state.x, state.y);
   ctx.rotate(state.rot * Math.PI / 180);
-  ctx.strokeStyle = `rgba(240,246,255,${state.alpha / 255})`;
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = index === linePick
+    ? `rgba(120,200,255,${Math.max(state.alpha / 255, 0.25)})`
+    : `rgba(240,246,255,${state.alpha / 255})`;
+  ctx.lineWidth = index === linePick ? 2.4 : 1.4;
   ctx.beginPath();
   ctx.moveTo(-half, 0);
   ctx.lineTo(half, 0);
   ctx.stroke();
   ctx.restore();
 
-  const label = chart.judgeLineList[index].Name || `L${index}`;
   ctx.fillStyle = 'rgba(143,163,184,0.85)';
   ctx.font = '12px "Segoe UI"';
+  const label = chart.judgeLineList[index].Name || `L${index}`;
   ctx.fillText(label, state.x + 8, state.y - 8);
 }
 
 function notePos(lineIndex, note) {
-  const state = lineAt(lineIndex, beat);
-  const startBeat = beatValue(note.startTime);
-  const fall = (startBeat - beat) * 55;
-  return { x: state.x + note.positionX, y: state.y - fall };
+  const state = lineState(lineIndex, beat);
+  const rad = state.rot * Math.PI / 180;
+  const ahead = beatValue(note.startTime) - beat;
+  const drop = ahead * 90;
+  const lift = (note.yOffset || 0) * (note.speed || 1);
+  const px = state.x + Math.cos(rad) * note.positionX - Math.sin(rad) * drop;
+  const py = state.y + Math.sin(rad) * note.positionX - Math.cos(rad) * drop - lift;
+  return { x: px, y: py };
+}
+
+function isSelected(lineIndex, index) {
+  return selected.some((item) => item.line === lineIndex && item.index === index);
 }
 
 function drawNotes(lineIndex) {
   const line = chart.judgeLineList[lineIndex];
   for (let index = 0; index < line.notes.length; index += 1) {
     const note = line.notes[index];
-    const startBeat = beatValue(note.startTime);
-    if (startBeat < beat - 0.5) continue;
+    if (beatValue(note.startTime) < beat - 0.5) continue;
     const pos = notePos(lineIndex, note);
     if (pos.y < -40 || pos.y > STAGE_H + 40 || pos.x < -40 || pos.x > STAGE_W + 40) continue;
-    const chosen = selection && selection.kind === 'note'
-      && selection.line === lineIndex && selection.index === index;
+    const chosen = isSelected(lineIndex, index);
     ctx.beginPath();
-    ctx.fillStyle = NOTES_COLOR[note.type] || '#9aa7b8';
+    ctx.fillStyle = NOTE_COLOR[note.type] || '#9aa7b8';
     ctx.globalAlpha = note.isFake ? 0.35 : 1;
-    ctx.arc(pos.x, pos.y, note.type === 2 ? 12 : 9, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y, (note.type === 2 ? 12 : 9) * (note.size || 1), 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
+    if (note.type === 2) {
+      const span = beatValue(note.endTime) - beatValue(note.startTime);
+      ctx.strokeStyle = '#7bd7ff';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x, pos.y - span * 90);
+      ctx.stroke();
+    }
     if (chosen) {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
@@ -218,9 +291,16 @@ function render() {
   for (let index = 0; index < chart.judgeLineList.length; index += 1) drawLine(index);
   for (let index = 0; index < chart.judgeLineList.length; index += 1) drawNotes(index);
 
+  if (marquee) {
+    ctx.strokeStyle = '#4aa8ff';
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(marquee.x0, marquee.y0, marquee.x1 - marquee.x0, marquee.y1 - marquee.y0);
+    ctx.setLineDash([]);
+  }
+
   document.getElementById('beatLabel').textContent = `${beat.toFixed(2)} 拍`;
   document.getElementById('timeLabel').textContent =
-    `${secondsAtBeat(beat).toFixed(2)} / ${secondsAtBeat(chartEndBeat).toFixed(2)} 秒`;
+    `${secondsAtBeat(beat).toFixed(2)} / ${secondsAtBeat(endBeat).toFixed(2)} 秒`;
 }
 
 function refreshPanels() {
@@ -229,19 +309,30 @@ function refreshPanels() {
   if (!chart) return;
   chart.judgeLineList.forEach((line, index) => {
     const row = document.createElement('div');
-    row.className = 'row' + (selection && selection.line === index ? ' active' : '');
+    row.className = 'row' + (index === linePick ? ' active' : '');
     row.textContent = `${index}: ${line.Name || 'L' + index}（${line.notes.length}）`;
-    row.onclick = () => { selection = { kind: 'line', line: index }; refreshPanels(); render(); };
+    row.onclick = () => { linePick = index; refreshPanels(); render(); };
     linesBox.appendChild(row);
+  });
+
+  const bpmBox = document.getElementById('bpms');
+  bpmBox.innerHTML = '';
+  bpmSegments().forEach((point) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = `第 ${point.at.toFixed(2)} 拍 → ${point.bpm}`;
+    row.onclick = () => { beat = point.at; syncSeek(); render(); };
+    bpmBox.appendChild(row);
   });
 
   const eventsBox = document.getElementById('events');
   eventsBox.innerHTML = '';
-  const target = selection ? selection.line : 0;
-  const line = chart.judgeLineList[target];
+  document.getElementById('layerTag').textContent = `L${document.getElementById('layer').value}`;
+  const line = chart.judgeLineList[linePick];
   if (!line) return;
   const labels = { moveXEvents: 'mx', moveYEvents: 'my', rotateEvents: 'rot', alphaEvents: 'al', speedEvents: 'sp' };
-  const layer = (line.eventLayers && line.eventLayers[0]) || {};
+  const layerNo = Number(document.getElementById('layer').value);
+  const layer = (line.eventLayers && line.eventLayers[layerNo]) || {};
   Object.keys(labels).forEach((field) => {
     (layer[field] || []).forEach((ev, index) => {
       const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
@@ -251,39 +342,35 @@ function refreshPanels() {
       row.className = 'row';
       row.textContent = `${labels[field]} ${t0.toFixed(2)}→${t1.toFixed(2)}  ${ev.start} ⇒ ${ev.end}`;
       row.onclick = () => {
-        selection = { kind: 'event', line: target, field, index };
-        document.getElementById('pick').textContent =
-          `${labels[field]} 第 ${index} 段：拖画布可以改终点值`;
-        refreshPanels(); render();
+        selected = [];
+        statusLabel.textContent = `${labels[field]} 第 ${index} 段：拖画布改终点值`;
+        render();
       };
       eventsBox.appendChild(row);
     });
   });
 
   const pick = document.getElementById('pick');
-  if (!selection) pick.textContent = '没选中东西';
-  else if (selection.kind === 'note') {
-    pick.textContent = `note #${selection.index}  ${printToken(selection.line, selection.index)}`;
-  } else if (selection.kind === 'line') {
-    pick.textContent = `判定线 ${selection.line}（拖画布把线拉到指针位置）`;
+  if (selected.length) {
+    pick.textContent = `选中 ${selected.length} 个 note，Del 删，Ctrl+C/V 复制粘贴`;
+  } else {
+    pick.textContent = 'Shift+左键放 note，空拖框选，拖 note 改 x';
   }
-}
-
-function printToken(lineIndex, noteIndex) {
-  const note = chart.judgeLineList[lineIndex].notes[noteIndex];
-  const kinds = { 1: 'Q', 2: 'R', 3: 'E', 4: 'W' };
-  const x = (note.positionX / STAGE_W + 0.5).toFixed(2);
-  return `${kinds[note.type]}${x} @${beatValue(note.startTime).toFixed(2)}`;
 }
 
 function snapshot() {
   undoStack.push(JSON.stringify(chart));
-  if (undoStack.length > 30) undoStack.shift();
+  if (undoStack.length > 40) undoStack.shift();
 }
 
 function markDirty() {
   refreshPanels();
   render();
+}
+
+function syncSeek() {
+  seek.max = String(endBeat);
+  seek.value = String(beat);
 }
 
 function stagePoint(event) {
@@ -307,46 +394,41 @@ function hitNote(point) {
 
 function hitLine(point) {
   for (let lineIndex = 0; lineIndex < chart.judgeLineList.length; lineIndex += 1) {
-    const state = lineAt(lineIndex, beat);
+    const state = lineState(lineIndex, beat);
     const rad = -state.rot * Math.PI / 180;
     const dx = point.x - state.x, dy = point.y - state.y;
     const along = dx * Math.cos(rad) - dy * Math.sin(rad);
     const across = dx * Math.sin(rad) + dy * Math.cos(rad);
-    if (Math.abs(across) < 10 && Math.abs(along) < STAGE_W * 0.36) return lineIndex;
+    if (Math.abs(across) < 10 && Math.abs(along) < STAGE_W * 0.36 * state.scale) return lineIndex;
   }
   return -1;
 }
 
 function moveLine(lineIndex, x, y) {
   const line = chart.judgeLineList[lineIndex];
-  const layer = line.eventLayers[0];
+  const layer = line.eventLayers[Number(document.getElementById('layer').value)] || line.eventLayers[0];
   const evX = covering(layer.moveXEvents, beat);
   const evY = covering(layer.moveYEvents, beat);
   if (evX) evX.end = Math.round(x - STAGE_W / 2);
   if (evY) evY.end = Math.round(STAGE_H / 2 - y);
-  if (!evX && !evY) return false;
-  return true;
+  return Boolean(evX || evY);
 }
 
 function addNote(point) {
-  const lineIndex = selection && selection.line !== undefined ? selection.line : 0;
-  const state = lineAt(lineIndex, beat);
+  const state = lineState(linePick, beat);
   snapshot();
+  const at = snapBeat(beat);
   const note = {
     type: Number(document.getElementById('type').value),
     above: 1,
-    startTime: timeArray(beat),
-    endTime: timeArray(beat),
+    startTime: timeArray(at),
+    endTime: timeArray(at),
     positionX: Math.round(clamp(point.x - state.x, -STAGE_W / 2, STAGE_W / 2)),
-    isFake: 0,
-    speed: 1.0,
-    size: 1.0,
-    alpha: 255,
-    visibleTime: 999999.0,
-    yOffset: 0.0,
+    isFake: 0, speed: 1.0, size: 1.0, alpha: 255, visibleTime: 999999.0, yOffset: 0.0,
   };
-  chart.judgeLineList[lineIndex].notes.push(note);
-  selection = { kind: 'note', line: lineIndex, index: chart.judgeLineList[lineIndex].notes.length - 1 };
+  if (note.type === 2) note.endTime = timeArray(at + 0.5);
+  chart.judgeLineList[linePick].notes.push(note);
+  selected = [{ line: linePick, index: chart.judgeLineList[linePick].notes.length - 1 }];
   markDirty();
 }
 
@@ -359,21 +441,32 @@ canvas.addEventListener('mousedown', (event) => {
   }
   const noteHit = hitNote(point);
   if (noteHit) {
-    selection = { kind: 'note', line: noteHit.line, index: noteHit.index };
+    if (!isSelected(noteHit.line, noteHit.index)) selected = [noteHit];
     snapshot();
-    drag = { type: 'note', ...noteHit };
+    drag = {
+      type: 'notes',
+      origin: point,
+      startX: selected.map((item) => ({
+        line: item.line,
+        index: item.index,
+        base: chart.judgeLineList[item.line].notes[item.index].positionX,
+      })),
+    };
     markDirty();
     return;
   }
   const lineHit = hitLine(point);
   if (lineHit >= 0) {
-    selection = { kind: 'line', line: lineHit };
+    linePick = lineHit;
+    selected = [];
     snapshot();
     drag = { type: 'line', line: lineHit };
     markDirty();
     return;
   }
-  selection = null;
+  selected = [];
+  marquee = { x0: point.x, y0: point.y, x1: point.x, y1: point.y };
+  drag = { type: 'marquee' };
   markDirty();
 });
 
@@ -382,53 +475,196 @@ canvas.addEventListener('mousemove', (event) => {
   const point = stagePoint(event);
   if (drag.type === 'line') {
     const moved = moveLine(drag.line, clamp(point.x, 0, STAGE_W), clamp(point.y, 0, STAGE_H));
-    if (!moved) statusLabel.textContent = '这一段没有移动事件，先在 .phil 里写一条再拖动';
-  } else if (drag.type === 'note') {
-    const state = lineAt(drag.line, beat);
-    chart.judgeLineList[drag.line].notes[drag.index].positionX =
-      Math.round(clamp(point.x - state.x, -STAGE_W / 2, STAGE_W / 2));
+    if (!moved) statusLabel.textContent = '这一段没有移动事件，先在 .phil 里写一条';
+  } else if (drag.type === 'notes') {
+    const dx = point.x - drag.origin.x;
+    const step = gridStep() ? gridStep() * 120 : 1;
+    drag.startX.forEach((item) => {
+      const note = chart.judgeLineList[item.line].notes[item.index];
+      if (!note) return;
+      note.positionX = Math.round(
+        clamp(item.base + dx, -STAGE_W / 2, STAGE_W / 2) / step) * step;
+    });
+  } else if (drag.type === 'marquee') {
+    marquee.x1 = point.x;
+    marquee.y1 = point.y;
   }
   markDirty();
 });
 
-window.addEventListener('mouseup', () => { drag = null; });
+window.addEventListener('mouseup', () => {
+  if (drag && drag.type === 'marquee' && marquee) {
+    const x0 = Math.min(marquee.x0, marquee.x1), x1 = Math.max(marquee.x0, marquee.x1);
+    const y0 = Math.min(marquee.y0, marquee.y1), y1 = Math.max(marquee.y0, marquee.y1);
+    if (Math.abs(x1 - x0) > 4 || Math.abs(y1 - y0) > 4) {
+      const picks = [];
+      chart.judgeLineList.forEach((line, lineIndex) => {
+        line.notes.forEach((note, index) => {
+          const pos = notePos(lineIndex, note);
+          if (pos.x >= x0 && pos.x <= x1 && pos.y >= y0 && pos.y <= y1) {
+            picks.push({ line: lineIndex, index });
+          }
+        });
+      });
+      selected = picks;
+    }
+  }
+  marquee = null;
+  drag = null;
+  markDirty();
+});
 
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Delete' && selection && selection.kind === 'note') {
-    snapshot();
-    chart.judgeLineList[selection.line].notes.splice(selection.index, 1);
-    selection = null;
-    markDirty();
-  }
-  if (event.key === 'z' && (event.ctrlKey || event.metaKey)) {
+  if (event.target.tagName === 'SELECT') return;
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && key === 'z') {
     if (!undoStack.length) return;
     chart = JSON.parse(undoStack.pop());
-    chartEndBeat = chartTail();
-    seek.max = String(chartEndBeat);
-    selection = null;
+    endBeat = chartTail();
+    selected = [];
+    syncSeek();
     markDirty();
+    event.preventDefault();
+    return;
   }
-  const typeKey = { q: 1, w: 4, e: 3, r: 2 }[event.key.toLowerCase()];
+  if ((event.ctrlKey || event.metaKey) && key === 'c') {
+    if (!selected.length) return;
+    const picked = selected.map((item) => ({
+      line: item.line,
+      note: JSON.parse(JSON.stringify(chart.judgeLineList[item.line].notes[item.index])),
+    }));
+    const base = Math.min(...picked.map((item) => beatValue(item.note.startTime)));
+    clipboard = picked.map((item) => ({
+      line: item.line,
+      note: item.note,
+      offset: beatValue(item.note.startTime) - base,
+    }));
+    statusLabel.textContent = `复制了 ${clipboard.length} 个 note`;
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && key === 'v') {
+    if (!clipboard) return;
+    snapshot();
+    const at = snapBeat(beat);
+    selected = clipboard.map((entry) => {
+      const copy = JSON.parse(JSON.stringify(entry.note));
+      const span = beatValue(copy.endTime) - beatValue(copy.startTime);
+      copy.startTime = timeArray(at + entry.offset);
+      copy.endTime = timeArray(at + entry.offset + span);
+      chart.judgeLineList[entry.line].notes.push(copy);
+      return { line: entry.line, index: chart.judgeLineList[entry.line].notes.length - 1 };
+    });
+    markDirty();
+    return;
+  }
+  if (event.key === 'Delete' && selected.length) {
+    snapshot();
+    [...selected].sort((a, b) => b.index - a.index).forEach((item) => {
+      const line = chart.judgeLineList[item.line];
+      if (line) line.notes.splice(item.index, 1);
+    });
+    selected = [];
+    markDirty();
+    return;
+  }
+  const typeKey = { q: 1, w: 4, e: 3, r: 2 }[key];
   if (typeKey) document.getElementById('type').value = String(typeKey);
 });
 
 seek.addEventListener('input', () => {
-  beat = Number(seek.value) * chartEndBeat;
+  beat = Number(seek.value);
   render();
 });
+
+document.getElementById('layer').onchange = () => { refreshPanels(); render(); };
+
+function tick(now) {
+  if (!playing) return;
+  const dt = Math.min((now - lastTick) / 1000, 0.25);
+  lastTick = now;
+  beat = beatAtSeconds(secondsAtBeat(beat) + dt);
+  if (beat >= endBeat) {
+    beat = endBeat;
+    playing = false;
+    document.getElementById('play').classList.remove('on');
+  }
+  syncSeek();
+  render();
+  if (playing) requestAnimationFrame(tick);
+}
+
+document.getElementById('play').onclick = () => {
+  playing = !playing;
+  document.getElementById('play').classList.toggle('on', playing);
+  if (playing) {
+    if (beat >= endBeat - 1e-6) beat = 0;
+    lastTick = performance.now();
+    requestAnimationFrame(tick);
+  }
+};
+
+document.getElementById('newChart').onclick = async () => {
+  const name = prompt('新谱面的文件名（不要扩展名）', 'newchart');
+  if (!name) return;
+  const bpm = prompt('BPM', '180');
+  if (!bpm) return;
+  try {
+    const response = await fetch('/new', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, bpm: Number(bpm) }),
+    });
+    const result = await response.json();
+    if (!result.ok) {
+      statusLabel.textContent = `新建失败：${result.error}`;
+      return;
+    }
+    chart = result.chart;
+    document.getElementById('file').textContent = result.file;
+    beat = 0;
+    endBeat = chartTail();
+    selected = [];
+    syncSeek();
+    refreshPanels();
+    render();
+    statusLabel.textContent = `新建 ${result.file}`;
+  } catch (err) {
+    statusLabel.textContent = `新建失败：${err.message}`;
+  }
+};
+
+document.getElementById('addBpm').onclick = () => {
+  const value = prompt(`在第 ${beat.toFixed(2)} 拍插入多少 BPM？`, '200');
+  if (!value) return;
+  const at = Number(beat.toFixed(6));
+  chart.BPMList = chart.BPMList.filter((point) => Math.abs(beatValue(point.startTime) - at) > 1e-6);
+  chart.BPMList.push({ bpm: Number(value), startTime: timeArray(at) });
+  chart.BPMList.sort((a, b) => beatValue(a.startTime) - beatValue(b.startTime));
+  refreshPanels();
+  render();
+  statusLabel.textContent = '变速点改了，别忘了保存';
+};
+
+document.getElementById('mirror').onclick = () => {
+  if (!selected.length) return;
+  snapshot();
+  selected.forEach((item) => {
+    const note = chart.judgeLineList[item.line].notes[item.index];
+    if (note) note.positionX = -note.positionX;
+  });
+  markDirty();
+};
 
 document.getElementById('save').onclick = async () => {
   try {
     const response = await fetch('/save', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(chart),
     });
     const result = await response.json();
     if (result.ok) {
       chart = result.chart;
-      chartEndBeat = chartTail();
-      seek.max = String(chartEndBeat);
+      endBeat = chartTail();
+      syncSeek();
       statusLabel.textContent = `写回去了：${result.lines} 条线 ${result.notes} 个 note`;
       refreshPanels();
       render();
@@ -453,17 +689,17 @@ document.getElementById('export').onclick = async () => {
 document.getElementById('undo').onclick = () => {
   if (!undoStack.length) return;
   chart = JSON.parse(undoStack.pop());
-  chartEndBeat = chartTail();
-  seek.max = String(chartEndBeat);
-  selection = null;
+  endBeat = chartTail();
+  selected = [];
+  syncSeek();
   markDirty();
 };
 
 fetch('/chart.json').then((r) => r.json()).then((data) => {
   chart = data;
   beat = 0;
-  chartEndBeat = chartTail();
-  seek.max = String(chartEndBeat);
+  endBeat = chartTail();
+  syncSeek();
   fetch('/info').then((r) => r.json()).then((info) => {
     document.getElementById('file').textContent = info.file;
   }).catch(() => {});
