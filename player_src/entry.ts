@@ -236,11 +236,17 @@ export async function mount({ canvas, chartUrl, onReady }: MountOptions) {
   const player = new Player(canvas, processor, track, background, respack);
   // 默认会把 0 号线刷成绿色（编辑器里当前线的标记），演示里按普通线画。
   (player as unknown as { greenLine: number }).greenLine = -1;
-  // kipphi 自带一行帧率和拍数调试文本，正式演示里不要。
+  // 自带 HUD 顶上挂了一条帧率曲线和一行调试文本，整套关掉，连击/分数交给页面。
+  Object.assign(player as unknown as Record<string, boolean>, {
+    showsInfo: false,
+    showsRenderingBaseline: false,
+    showsLineID: false,
+    showsLineCurve: false,
+  });
+  // 帧率/拍数文本是写死的，不跟开关走，只能在 fillText 这一层过滤。
   const rawFillText = player.context.fillText.bind(player.context);
   player.context.fillText = ((text: string, x: number, y: number, maxWidth?: number) => {
-    const line = String(text);
-    if (/avg \d|^[0-9.]+s [0-9.]+b$/.test(line)) return;
+    if (/avg \d|^[0-9.]+s [0-9.]+b$/.test(String(text))) return;
     rawFillText(text, x, y, maxWidth);
   }) as typeof player.context.fillText;
   player.receive(chart, async () => undefined as unknown as ImageBitmap);
@@ -295,7 +301,18 @@ export async function mount({ canvas, chartUrl, onReady }: MountOptions) {
     };
   }
 
-  return { play, pause, seekBeat, seekSeconds, restart, setRate, getState, player, chart };
+  // 关掉自带 HUD 后官方连击计数也停了，页面自己按谱面拍点推一个。只算 head，
+  // maxCombo 本身就是按 head 数的，Hold 尾段进不进连击不影响分母。
+  const noteTimes: number[] = [];
+  for (const line of chartData.judgeLineList) {
+    for (const note of line.notes ?? []) {
+      const [bar, numerator, denominator] = note.startTime as [number, number, number];
+      noteTimes.push(chart.timeCalculator.toSeconds(bar + numerator / denominator));
+    }
+  }
+  noteTimes.sort((left, right) => left - right);
+
+  return { play, pause, seekBeat, seekSeconds, restart, setRate, getState, player, chart, noteTimes, chartData };
 }
 
 declare global {

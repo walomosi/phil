@@ -14482,10 +14482,15 @@ ${end.comment}` : end.comment;
     const background = await createImageBitmap(await placeholderBackground());
     const player = new Player(canvas, processor, track, background, respack);
     player.greenLine = -1;
+    Object.assign(player, {
+      showsInfo: false,
+      showsRenderingBaseline: false,
+      showsLineID: false,
+      showsLineCurve: false
+    });
     const rawFillText = player.context.fillText.bind(player.context);
     player.context.fillText = ((text, x, y, maxWidth) => {
-      const line = String(text);
-      if (/avg \d|^[0-9.]+s [0-9.]+b$/.test(line)) return;
+      if (/avg \d|^[0-9.]+s [0-9.]+b$/.test(String(text))) return;
       rawFillText(text, x, y, maxWidth);
     });
     player.receive(chart, async () => void 0);
@@ -14530,7 +14535,15 @@ ${end.comment}` : end.comment;
         playing: !track.paused
       };
     }
-    return { play, pause, seekBeat, seekSeconds, restart, setRate, getState, player, chart };
+    const noteTimes = [];
+    for (const line of chartData.judgeLineList) {
+      for (const note of line.notes ?? []) {
+        const [bar, numerator, denominator] = note.startTime;
+        noteTimes.push(chart.timeCalculator.toSeconds(bar + numerator / denominator));
+      }
+    }
+    noteTimes.sort((left, right) => left - right);
+    return { play, pause, seekBeat, seekSeconds, restart, setRate, getState, player, chart, noteTimes, chartData };
   }
   window.PhiLPlayer = { mount, canvasWidth: CANVAS_W, canvasHeight: CANVAS_H };
 })();
