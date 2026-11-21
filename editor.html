@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PhiL 编谱器</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d1014; color: #dfe6ee; font: 13px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #151a21; border-bottom: 1px solid #232b35; flex-wrap: wrap; }
+  header button { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  header button:hover { background: #2a3542; }
+  header .ghost { background: transparent; }
+  main { display: flex; height: calc(100vh - 92px); }
+  #stage { flex: 1; width: 100%; height: 100%; display: block; background: #0b0e12; cursor: crosshair; }
+  aside { width: 300px; border-left: 1px solid #232b35; padding: 10px; overflow: auto; background: #11161d; }
+  aside h3 { font-size: 12px; color: #8fa3b8; margin: 12px 0 6px; font-weight: 600; }
+  .row { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+  .row:hover { background: #1b232d; }
+  .row.active { background: #24313f; }
+  footer { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: #151a21; border-top: 1px solid #232b35; }
+  footer input[type=range] { flex: 1; }
+  #status { color: #8fa3b8; min-width: 260px; }
+  select { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 3px 6px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>PhiL 编谱器</strong>
+  <span id="file"></span>
+  <select id="type">
+    <option value="1">Q 蓝 Tap</option>
+    <option value="4">W 黄 Drag</option>
+    <option value="3">E 红 Flick</option>
+    <option value="2">R 蓝 Hold</option>
+  </select>
+  <button id="save">保存回 .phil</button>
+  <button id="export" class="ghost">导出 Phira 包</button>
+  <button id="undo" class="ghost">撤销</button>
+  <span id="status">载入中…</span>
+</header>
+<main>
+  <canvas id="stage" width="1350" height="900"></canvas>
+  <aside>
+    <h3>判定线</h3>
+    <div id="lines"></div>
+    <h3>当前线的事件</h3>
+    <div id="events"></div>
+    <h3>选区</h3>
+    <div id="pick">没选中东西</div>
+  </aside>
+</main>
+<footer>
+  <span id="beatLabel">0 拍</span>
+  <input id="seek" type="range" min="0" max="1" step="0.001" value="0">
+  <span id="timeLabel"></span>
+</footer>
+<script>
+const STAGE_W = 1350, STAGE_H = 900;
+const NOTES_COLOR = { 1: '#4aa8ff', 4: '#ffcc44', 3: '#ff4d6d', 2: '#7bd7ff' };
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const seek = document.getElementById('seek');
+const statusLabel = document.getElementById('status');
+
+let chart = null;
+let beat = 0;
+let chartEndBeat = 1;
+let selection = null;
+let drag = null;
+let undoStack = [];
+
+function beatValue(arr) { return arr[0] + arr[1] / (arr[2] || 1); }
+function clamp(value, low, high) { return Math.min(high, Math.max(low, value)); }
+
+function timeArray(value) {
+  const whole = Math.floor(value);
+  const num = Math.round((value - whole) * 128);
+  if (num >= 128) return [whole + 1, 0, 1];
+  return num ? [whole, num, 128] : [whole, 0, 1];
+}
+
+function chartTail() {
+  let tail = 1;
+  chart.judgeLineList.forEach((line) => {
+    line.notes.forEach((note) => { tail = Math.max(tail, beatValue(note.endTime)); });
+    (line.eventLayers || []).forEach((layer) => {
+      Object.values(layer).forEach((events) => {
+        (events || []).forEach((ev) => {
+          const t1 = beatValue(ev.endTime);
+          if (t1 < 1000) tail = Math.max(tail, t1);
+        });
+      });
+    });
+  });
+  return tail;
+}
+
+function bpmSegments() {
+  const points = ((chart && chart.BPMList) || []).map((point) => ({
+    at: beatValue(point.startTime),
+    bpm: Number(point.bpm) || 120,
+  }));
+  if (!points.length || points[0].at > 0) points.unshift({ at: 0, bpm: 120 });
+  return points.sort((a, b) => a.at - b.at);
+}
+
+function secondsAtBeat(target) {
+  const points = bpmSegments();
+  let seconds = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    if (target <= points[i].at) break;
+    const end = i + 1 < points.length ? points[i + 1].at : Infinity;
+    const span = Math.min(target, end) - points[i].at;
+    if (span > 0) seconds += span * 60 / points[i].bpm;
+  }
+  return seconds;
+}
+
+function eventValue(events, at) {
+  let value = 0;
+  for (const ev of events || []) {
+    const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+    if (t0 <= at + 1e-9 && at <= t1 + 1e-9) {
+      if (t1 - t0 < 1e-9) { value = ev.end; continue; }
+      const ratio = (at - t0) / (t1 - t0);
+      value = ev.start + (ev.end - ev.start) * ratio;
+    } else if (t0 > at) break;
+  }
+  return value;
+}
+
+function lineAt(index, at) {
+  const line = chart.judgeLineList[index];
+  const layer = (line.eventLayers && line.eventLayers[0]) || {};
+  const alphaEvents = layer.alphaEvents || [];
+  return {
+    x: STAGE_W / 2 + eventValue(layer.moveXEvents, at),
+    y: STAGE_H / 2 - eventValue(layer.moveYEvents, at),
+    rot: eventValue(layer.rotateEvents, at),
+    alpha: alphaEvents.length ? clamp(eventValue(alphaEvents, at), 0, 255) : 255,
+  };
+}
+
+function covering(events, at) {
+  for (const ev of events || []) {
+    const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+    if (t1 - t0 < 1e-6) continue;
+    if (t0 <= at + 1e-9 && at <= t1 + 1e-9) return ev;
+  }
+  return null;
+}
+
+function drawLine(index) {
+  const state = lineAt(index, beat);
+  const half = STAGE_W * 0.36;
+  ctx.save();
+  ctx.translate(state.x, state.y);
+  ctx.rotate(state.rot * Math.PI / 180);
+  ctx.strokeStyle = `rgba(240,246,255,${state.alpha / 255})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-half, 0);
+  ctx.lineTo(half, 0);
+  ctx.stroke();
+  ctx.restore();
+
+  const label = chart.judgeLineList[index].Name || `L${index}`;
+  ctx.fillStyle = 'rgba(143,163,184,0.85)';
+  ctx.font = '12px "Segoe UI"';
+  ctx.fillText(label, state.x + 8, state.y - 8);
+}
+
+function notePos(lineIndex, note) {
+  const state = lineAt(lineIndex, beat);
+  const startBeat = beatValue(note.startTime);
+  const fall = (startBeat - beat) * 55;
+  return { x: state.x + note.positionX, y: state.y - fall };
+}
+
+function drawNotes(lineIndex) {
+  const line = chart.judgeLineList[lineIndex];
+  for (let index = 0; index < line.notes.length; index += 1) {
+    const note = line.notes[index];
+    const startBeat = beatValue(note.startTime);
+    if (startBeat < beat - 0.5) continue;
+    const pos = notePos(lineIndex, note);
+    if (pos.y < -40 || pos.y > STAGE_H + 40 || pos.x < -40 || pos.x > STAGE_W + 40) continue;
+    const chosen = selection && selection.kind === 'note'
+      && selection.line === lineIndex && selection.index === index;
+    ctx.beginPath();
+    ctx.fillStyle = NOTES_COLOR[note.type] || '#9aa7b8';
+    ctx.globalAlpha = note.isFake ? 0.35 : 1;
+    ctx.arc(pos.x, pos.y, note.type === 2 ? 12 : 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (chosen) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+}
+
+function render() {
+  ctx.fillStyle = '#0b0e12';
+  ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+  ctx.strokeStyle = 'rgba(80,96,115,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, STAGE_H / 2);
+  ctx.lineTo(STAGE_W, STAGE_H / 2);
+  ctx.stroke();
+
+  if (!chart) return;
+  for (let index = 0; index < chart.judgeLineList.length; index += 1) drawLine(index);
+  for (let index = 0; index < chart.judgeLineList.length; index += 1) drawNotes(index);
+
+  document.getElementById('beatLabel').textContent = `${beat.toFixed(2)} 拍`;
+  document.getElementById('timeLabel').textContent =
+    `${secondsAtBeat(beat).toFixed(2)} / ${secondsAtBeat(chartEndBeat).toFixed(2)} 秒`;
+}
+
+function refreshPanels() {
+  const linesBox = document.getElementById('lines');
+  linesBox.innerHTML = '';
+  if (!chart) return;
+  chart.judgeLineList.forEach((line, index) => {
+    const row = document.createElement('div');
+    row.className = 'row' + (selection && selection.line === index ? ' active' : '');
+    row.textContent = `${index}: ${line.Name || 'L' + index}（${line.notes.length}）`;
+    row.onclick = () => { selection = { kind: 'line', line: index }; refreshPanels(); render(); };
+    linesBox.appendChild(row);
+  });
+
+  const eventsBox = document.getElementById('events');
+  eventsBox.innerHTML = '';
+  const target = selection ? selection.line : 0;
+  const line = chart.judgeLineList[target];
+  if (!line) return;
+  const labels = { moveXEvents: 'mx', moveYEvents: 'my', rotateEvents: 'rot', alphaEvents: 'al', speedEvents: 'sp' };
+  const layer = (line.eventLayers && line.eventLayers[0]) || {};
+  Object.keys(labels).forEach((field) => {
+    (layer[field] || []).forEach((ev, index) => {
+      const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+      if (t1 >= 9000 || t0 <= -9000) return;
+      if (Math.abs(ev.end - ev.start) < 1e-9) return;
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = `${labels[field]} ${t0.toFixed(2)}→${t1.toFixed(2)}  ${ev.start} ⇒ ${ev.end}`;
+      row.onclick = () => {
+        selection = { kind: 'event', line: target, field, index };
+        document.getElementById('pick').textContent =
+          `${labels[field]} 第 ${index} 段：拖画布可以改终点值`;
+        refreshPanels(); render();
+      };
+      eventsBox.appendChild(row);
+    });
+  });
+
+  const pick = document.getElementById('pick');
+  if (!selection) pick.textContent = '没选中东西';
+  else if (selection.kind === 'note') {
+    pick.textContent = `note #${selection.index}  ${printToken(selection.line, selection.index)}`;
+  } else if (selection.kind === 'line') {
+    pick.textContent = `判定线 ${selection.line}（拖画布把线拉到指针位置）`;
+  }
+}
+
+function printToken(lineIndex, noteIndex) {
+  const note = chart.judgeLineList[lineIndex].notes[noteIndex];
+  const kinds = { 1: 'Q', 2: 'R', 3: 'E', 4: 'W' };
+  const x = (note.positionX / STAGE_W + 0.5).toFixed(2);
+  return `${kinds[note.type]}${x} @${beatValue(note.startTime).toFixed(2)}`;
+}
+
+function snapshot() {
+  undoStack.push(JSON.stringify(chart));
+  if (undoStack.length > 30) undoStack.shift();
+}
+
+function markDirty() {
+  refreshPanels();
+  render();
+}
+
+function stagePoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) / rect.width * STAGE_W,
+    y: (event.clientY - rect.top) / rect.height * STAGE_H,
+  };
+}
+
+function hitNote(point) {
+  for (let lineIndex = 0; lineIndex < chart.judgeLineList.length; lineIndex += 1) {
+    const line = chart.judgeLineList[lineIndex];
+    for (let index = 0; index < line.notes.length; index += 1) {
+      const pos = notePos(lineIndex, line.notes[index]);
+      if (Math.hypot(pos.x - point.x, pos.y - point.y) < 16) return { line: lineIndex, index };
+    }
+  }
+  return null;
+}
+
+function hitLine(point) {
+  for (let lineIndex = 0; lineIndex < chart.judgeLineList.length; lineIndex += 1) {
+    const state = lineAt(lineIndex, beat);
+    const rad = -state.rot * Math.PI / 180;
+    const dx = point.x - state.x, dy = point.y - state.y;
+    const along = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const across = dx * Math.sin(rad) + dy * Math.cos(rad);
+    if (Math.abs(across) < 10 && Math.abs(along) < STAGE_W * 0.36) return lineIndex;
+  }
+  return -1;
+}
+
+function moveLine(lineIndex, x, y) {
+  const line = chart.judgeLineList[lineIndex];
+  const layer = line.eventLayers[0];
+  const evX = covering(layer.moveXEvents, beat);
+  const evY = covering(layer.moveYEvents, beat);
+  if (evX) evX.end = Math.round(x - STAGE_W / 2);
+  if (evY) evY.end = Math.round(STAGE_H / 2 - y);
+  if (!evX && !evY) return false;
+  return true;
+}
+
+function addNote(point) {
+  const lineIndex = selection && selection.line !== undefined ? selection.line : 0;
+  const state = lineAt(lineIndex, beat);
+  snapshot();
+  const note = {
+    type: Number(document.getElementById('type').value),
+    above: 1,
+    startTime: timeArray(beat),
+    endTime: timeArray(beat),
+    positionX: Math.round(clamp(point.x - state.x, -STAGE_W / 2, STAGE_W / 2)),
+    isFake: 0,
+    speed: 1.0,
+    size: 1.0,
+    alpha: 255,
+    visibleTime: 999999.0,
+    yOffset: 0.0,
+  };
+  chart.judgeLineList[lineIndex].notes.push(note);
+  selection = { kind: 'note', line: lineIndex, index: chart.judgeLineList[lineIndex].notes.length - 1 };
+  markDirty();
+}
+
+canvas.addEventListener('mousedown', (event) => {
+  if (!chart) return;
+  const point = stagePoint(event);
+  if (event.shiftKey) {
+    addNote(point);
+    return;
+  }
+  const noteHit = hitNote(point);
+  if (noteHit) {
+    selection = { kind: 'note', line: noteHit.line, index: noteHit.index };
+    snapshot();
+    drag = { type: 'note', ...noteHit };
+    markDirty();
+    return;
+  }
+  const lineHit = hitLine(point);
+  if (lineHit >= 0) {
+    selection = { kind: 'line', line: lineHit };
+    snapshot();
+    drag = { type: 'line', line: lineHit };
+    markDirty();
+    return;
+  }
+  selection = null;
+  markDirty();
+});
+
+canvas.addEventListener('mousemove', (event) => {
+  if (!chart || !drag) return;
+  const point = stagePoint(event);
+  if (drag.type === 'line') {
+    const moved = moveLine(drag.line, clamp(point.x, 0, STAGE_W), clamp(point.y, 0, STAGE_H));
+    if (!moved) statusLabel.textContent = '这一段没有移动事件，先在 .phil 里写一条再拖动';
+  } else if (drag.type === 'note') {
+    const state = lineAt(drag.line, beat);
+    chart.judgeLineList[drag.line].notes[drag.index].positionX =
+      Math.round(clamp(point.x - state.x, -STAGE_W / 2, STAGE_W / 2));
+  }
+  markDirty();
+});
+
+window.addEventListener('mouseup', () => { drag = null; });
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Delete' && selection && selection.kind === 'note') {
+    snapshot();
+    chart.judgeLineList[selection.line].notes.splice(selection.index, 1);
+    selection = null;
+    markDirty();
+  }
+  if (event.key === 'z' && (event.ctrlKey || event.metaKey)) {
+    if (!undoStack.length) return;
+    chart = JSON.parse(undoStack.pop());
+    chartEndBeat = chartTail();
+    seek.max = String(chartEndBeat);
+    selection = null;
+    markDirty();
+  }
+  const typeKey = { q: 1, w: 4, e: 3, r: 2 }[event.key.toLowerCase()];
+  if (typeKey) document.getElementById('type').value = String(typeKey);
+});
+
+seek.addEventListener('input', () => {
+  beat = Number(seek.value) * chartEndBeat;
+  render();
+});
+
+document.getElementById('save').onclick = async () => {
+  try {
+    const response = await fetch('/save', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(chart),
+    });
+    const result = await response.json();
+    if (result.ok) {
+      chart = result.chart;
+      chartEndBeat = chartTail();
+      seek.max = String(chartEndBeat);
+      statusLabel.textContent = `写回去了：${result.lines} 条线 ${result.notes} 个 note`;
+      refreshPanels();
+      render();
+    } else {
+      statusLabel.textContent = `保存失败：${result.error}`;
+    }
+  } catch (err) {
+    statusLabel.textContent = `保存失败：${err.message}`;
+  }
+};
+
+document.getElementById('export').onclick = async () => {
+  try {
+    const response = await fetch('/export', { method: 'POST', body: '{}' });
+    const result = await response.json();
+    statusLabel.textContent = result.ok ? `打好了：${result.archive}` : `打包失败：${result.error}`;
+  } catch (err) {
+    statusLabel.textContent = `打包失败：${err.message}`;
+  }
+};
+
+document.getElementById('undo').onclick = () => {
+  if (!undoStack.length) return;
+  chart = JSON.parse(undoStack.pop());
+  chartEndBeat = chartTail();
+  seek.max = String(chartEndBeat);
+  selection = null;
+  markDirty();
+};
+
+fetch('/chart.json').then((r) => r.json()).then((data) => {
+  chart = data;
+  beat = 0;
+  chartEndBeat = chartTail();
+  seek.max = String(chartEndBeat);
+  fetch('/info').then((r) => r.json()).then((info) => {
+    document.getElementById('file').textContent = info.file;
+  }).catch(() => {});
+  statusLabel.textContent = `${chart.judgeLineList.length} 条线，` +
+    `${chart.judgeLineList.reduce((n, line) => n + line.notes.length, 0)} 个 note`;
+  refreshPanels();
+  render();
+}).catch((err) => { statusLabel.textContent = `载入失败：${err.message}`; });
+</script>
+</body>
+</html>
