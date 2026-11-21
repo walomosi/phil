@@ -223,8 +223,8 @@ class PhiLCompiler:
             if len(values) != 2:
                 raise PhiLError(f"{head} 需要 x,y 两个值")
             x, y = (float(v) for v in values)
-            self._push_event(line, "mx", start_beat, duration, stage_x(x), line["cursor"]["mx"], EASING[easing_name])
-            self._push_event(line, "my", start_beat, duration, stage_y(y), line["cursor"]["my"], EASING[easing_name])
+            self._push_event(line, "mx", start_beat, duration, stage_x(x), self._last_value(line, "mx"), EASING[easing_name])
+            self._push_event(line, "my", start_beat, duration, stage_y(y), self._last_value(line, "my"), EASING[easing_name])
             return
 
         if len(values) != 1:
@@ -234,7 +234,13 @@ class PhiLCompiler:
             target = stage_x(target)
         elif channel == "my":
             target = stage_y(target)
-        self._push_event(line, channel, start_beat, duration, target, line["cursor"][channel], EASING[easing_name])
+        self._push_event(line, channel, start_beat, duration, target, self._last_value(line, channel), EASING[easing_name])
+
+    @staticmethod
+    def _last_value(line: dict, channel: str) -> float:
+        """下一段的起点值要接上一条事件的结束值。cursor 记的是时间，别混用。"""
+        chain = line["events"][channel]
+        return chain[-1]["end"] if chain else 0.0
 
     def _push_event(self, line: dict, channel: str, start: float, duration: float,
                     target: float, previous: float, easing: int) -> None:
@@ -253,14 +259,23 @@ class PhiLCompiler:
         judge_lines = []
         for name in self.line_order:
             line = self.lines[name]
-            layers = {key: self._finish_chain(events) for key, events in line["events"].items()}
-            layers = {f"{self._channel_field(key)}": value for key, value in layers.items() if value}
+            # 五个通道键要齐，哪怕空数组。少一个键 RPE 那边读不出来。
+            layer = {}
+            for key, field in (
+                ("mx", "moveXEvents"),
+                ("my", "moveYEvents"),
+                ("rot", "rotateEvents"),
+                ("al", "alphaEvents"),
+                ("sp", "speedEvents"),
+            ):
+                chain = line["events"].get(key) or []
+                layer[field] = self._finish_chain(chain) if chain else []
             judge_lines.append({
                 "Group": 0,
                 "Name": name,
                 "Texture": "line.png",
                 "anchor": [0.5, 0.5],
-                "eventLayers": [layers] if layers else [],
+                "eventLayers": [layer],
                 "father": self._father_index(line["father"]),
                 "isCover": 0,
                 "notes": line["notes"],

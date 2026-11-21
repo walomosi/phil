@@ -62,6 +62,29 @@ Q0.5
         rots = chart["judgeLineList"][0]["eventLayers"][0].get("rotateEvents", [])
         self.assertEqual(rots, [])
 
+    def test_segment_starts_from_previous_value(self):
+        # 第二段之后的起点要接上一段的结束值，不能回到 0
+        source = """
+@meta bpm 174
+@line L0 z 0
+@L0.my [0:0] 0.8 lin 0
+@L0.my [0:1] 0.2 io 1
+@L0.my [0:2] 0.6 io 1
+"""
+        events = compile_source(source)["judgeLineList"][0]["eventLayers"][0]["moveYEvents"]
+        self.assertTrue(any(e["start"] == 270.0 and e["end"] == -270.0 for e in events))
+        self.assertTrue(any(e["start"] == -270.0 and e["end"] == 90.0 for e in events))
+
+    def test_unused_channels_still_have_keys(self):
+        source = """
+@line L0 z 0
+@line L1 z 5
+@L1.al [0:0] 200 lin 0
+"""
+        layer = compile_source(source)["judgeLineList"][1]["eventLayers"][0]
+        for key in ("moveXEvents", "moveYEvents", "rotateEvents", "alphaEvents", "speedEvents"):
+            self.assertIn(key, layer)
+
 
 class MacroTest(unittest.TestCase):
     def test_expands_with_arguments(self):
