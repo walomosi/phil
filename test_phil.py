@@ -1,6 +1,6 @@
 import unittest
 
-from phil import PhiLError, compile_source
+from phil import PhiLError, compile_source, easing_value, to_pec
 
 BASE = """
 @meta bpm 174 level 15 name "t"
@@ -99,6 +99,68 @@ class ErrorTest(unittest.TestCase):
     def test_duplicate_line(self):
         with self.assertRaises(PhiLError):
             compile_source("@line L0 z 0\n@line L0 z 1\n")
+
+
+class NoteAttrTest(unittest.TestCase):
+    def test_attrs_are_applied(self):
+        note = compile_source("@line L0 z 0\n[0:0]\nQ0.5 v2 y40 a200 s0.8\n")["judgeLineList"][0]["notes"][0]
+        self.assertEqual(note["visibleTime"], 2)
+        self.assertEqual(note["yOffset"], 40)
+        self.assertEqual(note["alpha"], 200)
+        self.assertAlmostEqual(note["size"], 0.8)
+
+    def test_defaults_stay_untouched(self):
+        note = compile_source("@line L0 z 0\n[0:0]\nQ0.5\n")["judgeLineList"][0]["notes"][0]
+        self.assertEqual((note["visibleTime"], note["yOffset"], note["alpha"]), (999999.0, 0.0, 255))
+
+    def test_alpha_range_is_checked(self):
+        with self.assertRaises(PhiLError):
+            compile_source("@line L0 z 0\n[0:0]\nQ0.5 a300\n")
+
+    def test_unknown_suffix_is_reported(self):
+        with self.assertRaises(PhiLError):
+            compile_source("@line L0 z 0\n[0:0]\nQ0.5 k3\n")
+
+
+class PecExportTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 150 offset 40
+@line L0 z 0
+[0:0]
+Q0.5
+R0.5+1
+@L0.mv [0:0] 0.5,0.5 lin 0
+@L0.mv [0:1] 0.2,0.8 io 2
+"""
+
+    def test_header_and_bpm(self):
+        rows = to_pec(compile_source(self.SOURCE)).splitlines()
+        self.assertEqual(rows[0], "40")
+        self.assertEqual(rows[1], "bp 0.000 150.000")
+
+    def test_note_time_counts_in_thirty_seconds(self):
+        text = to_pec(compile_source(self.SOURCE))
+        self.assertIn("n1 0 0.000 1024.000 1 0", text)
+        self.assertIn("n2 0 0.000 32.000 1024.000 1 0", text)
+
+    def test_move_becomes_cm(self):
+        text = to_pec(compile_source(self.SOURCE))
+        self.assertIn("cm 0 1.000 3.000 409.600 280.000 6", text)
+
+    def test_anchor_rows_prevent_jump(self):
+        text = to_pec(compile_source(self.SOURCE))
+        self.assertIn("cp 0 0.000 1024.000 700.000", text)
+        self.assertIn("cv 0 0.000 10.000", text)
+
+
+class EasingTest(unittest.TestCase):
+    def test_linear_midpoint(self):
+        self.assertAlmostEqual(easing_value(1, 0.5), 0.5)
+
+    def test_every_kind_reaches_both_ends(self):
+        for kind in range(1, 30):
+            self.assertEqual(easing_value(kind, 0.0), 0.0)
+            self.assertEqual(easing_value(kind, 1.0), 1.0)
 
 
 if __name__ == "__main__":

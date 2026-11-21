@@ -503,7 +503,7 @@
           "size": 1.0,
           "alpha": 255,
           "visibleTime": 999999.0,
-          "yOffset": 0.0
+          "yOffset": 30.0
         },
         {
           "type": 1,
@@ -544,7 +544,7 @@
           "speed": 1.0,
           "size": 1.0,
           "alpha": 255,
-          "visibleTime": 999999.0,
+          "visibleTime": 1.5,
           "yOffset": 0.0
         },
         {
@@ -564,7 +564,7 @@
           "isFake": 0,
           "speed": 1.0,
           "size": 1.0,
-          "alpha": 255,
+          "alpha": 160,
           "visibleTime": 999999.0,
           "yOffset": 0.0
         },
@@ -584,7 +584,7 @@
           "positionX": 472.5,
           "isFake": 0,
           "speed": 1.0,
-          "size": 1.0,
+          "size": 0.8,
           "alpha": 255,
           "visibleTime": 999999.0,
           "yOffset": 0.0

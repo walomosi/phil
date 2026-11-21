@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shlex
 import sys
@@ -33,13 +34,15 @@ TAIL_BEAT = 100000.0
 HEAD_BEAT = -1000000.0
 MAX_MACRO_DEPTH = 8
 
-NOTE_RE = re.compile(r"^([QWER])([-0-9.,]+)(?:\+([0-9.]+))?('?)(\?)?$")
+NOTE_RE = re.compile(r"^([QWER])([-0-9.,]+)(?:\+([0-9.]+))?(['?]*)(.*)$")
 TIME_RE = re.compile(r"^\[(\d+):([0-9.]+)\]$")
 REL_TIME_RE = re.compile(r"^\+([0-9.]+)$")
 HEAD_RE = re.compile(r"^\[(\d+):([0-9.]+)\]\s*(.*)$")
 MACRO_DEF_HEAD = re.compile(r"^she:\(\s*(\w+)\s*((?:\w+\s*)*)\)\s*\{$")
 MACRO_CALL = re.compile(r"^she:\(\s*(\w+)\s+([^)]*?)\s*\)$")
 EVENT_RE = re.compile(r"^@(\w+)\.(mv|mx|my|rot|al|sp)$")
+NOTE_ATTR_RE = re.compile(r"^([vyas])(-?[0-9.]+)$")
+NOTE_ATTR_LIMITS = {"a": (0.0, 255.0)}
 
 
 class PhiLError(Exception):
@@ -68,6 +71,25 @@ def stage_x(value: float) -> float:
 
 def stage_y(value: float) -> float:
     return round((value - 0.5) * STAGE_H, 3)
+
+
+def parse_note_attrs(text: str) -> dict[str, float]:
+    """note 后缀四件套：v 提前可见拍数 / y 纵向像素 / a 不透明度 / s 尺寸倍率。
+
+    写在引号和问号后面，空格分隔，比如 Q0.5 v2 y40 a200 s0.8。
+    """
+    attrs: dict[str, float] = {}
+    for token in text.split():
+        match = NOTE_ATTR_RE.match(token)
+        if not match:
+            raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s")
+        key, raw = match.groups()
+        value = float(raw)
+        low, high = NOTE_ATTR_LIMITS.get(key, (float("-inf"), float("inf")))
+        if not low <= value <= high:
+            raise PhiLError(f"note 的 {key} 应在 {low:g}~{high:g}，给了 {value:g}")
+        attrs[key] = value
+    return attrs
 
 
 def parse_time(token: str, bar_beats: int) -> float:
@@ -155,11 +177,12 @@ class PhiLCompiler:
         match = NOTE_RE.match(token)
         if not match:
             raise PhiLError(f"看不懂的 note {token!r}")
-        key, positions, hold, back, fake = match.groups()
+        key, positions, hold, flags, attr_text = match.groups()
         note_type = NOTE_TYPES[key]
-        above = 2 if back else 1
-        is_fake = 1 if fake else 0
+        above = 2 if "'" in flags else 1
+        is_fake = 1 if "?" in flags else 0
         duration = float(hold) if (hold and note_type == 2) else 0.0
+        attrs = parse_note_attrs(attr_text)
         for piece in positions.split(","):
             x = float(piece)
             line["notes"].append({
@@ -170,10 +193,10 @@ class PhiLCompiler:
                 "positionX": stage_x(x),
                 "isFake": is_fake,
                 "speed": 1.0,
-                "size": 1.0,
-                "alpha": 255,
-                "visibleTime": 999999.0,
-                "yOffset": 0.0,
+                "size": attrs.get("s", 1.0),
+                "alpha": int(attrs.get("a", 255)),
+                "visibleTime": attrs.get("v", 999999.0),
+                "yOffset": attrs.get("y", 0.0),
             })
 
     def add_event(self, head: str, tokens: list[str]) -> None:
@@ -309,6 +332,287 @@ class PhiLCompiler:
         return [head] + filled + [tail]
 
 
+PEC_WIDTH = 2048.0
+PEC_HEIGHT = 1400.0
+PEC_MID_X = 1024.0
+PEC_MID_Y = 700.0
+PEC_SPEED_BASE = 10.0
+PEC_NOTE_TICK = 32.0
+PEC_MAX_LINES = 30
+
+
+def pec_x(position_x: float) -> float:
+    """RPE 的 ±675 摊到 PEC 的 0~2048，中心落在 1024。"""
+    return round(PEC_MID_X + position_x / (STAGE_W / 2) * PEC_MID_X, 3)
+
+
+def pec_y(rpe_y: float) -> float:
+    """PEC 的 y 轴朝下，RPE 的 ±450 摊到 700±700。"""
+    return round(PEC_MID_Y - rpe_y / (STAGE_H / 2) * PEC_MID_Y, 3)
+
+
+def _ease_out_bounce(t: float) -> float:
+    n1, d1 = 7.5625, 2.75
+    if t < 1 / d1:
+        return n1 * t * t
+    if t < 2 / d1:
+        t -= 1.5 / d1
+        return n1 * t * t + 0.75
+    if t < 2.5 / d1:
+        t -= 2.25 / d1
+        return n1 * t * t + 0.9375
+    t -= 2.625 / d1
+    return n1 * t * t + 0.984375
+
+
+def _ease_poly(kind: int, t: float) -> float:
+    """1~15：Linear / Sine / Quad / Cubic / Quart / Quint 及其 In-Out 变体。"""
+    if kind == 1:
+        return t
+    if kind == 2:
+        return math.sin(t * math.pi / 2)
+    if kind == 3:
+        return 1 - math.cos(t * math.pi / 2)
+    if kind == 4:
+        return 1 - (1 - t) ** 2
+    if kind == 5:
+        return t ** 2
+    if kind == 6:
+        return (1 - math.cos(math.pi * t)) / 2
+    if kind == 7:
+        return 2 * t * t if t < 0.5 else 1 - 2 * (1 - t) ** 2
+    if kind == 8:
+        return 1 - (1 - t) ** 3
+    if kind == 9:
+        return t ** 3
+    if kind == 10:
+        return 1 - (1 - t) ** 4
+    if kind == 11:
+        return t ** 4
+    if kind == 12:
+        return 4 * t ** 3 if t < 0.5 else 1 - 4 * (1 - t) ** 3
+    if kind == 13:
+        return 8 * t ** 4 if t < 0.5 else 1 - 8 * (1 - t) ** 4
+    if kind == 14:
+        return 1 - (1 - t) ** 5
+    return t ** 5
+
+
+def _ease_expo_circ(kind: int, t: float) -> float:
+    """16~19：Expo 与 Circ。分母取 2^(10t) 是为了跟 easings.net 对齐。"""
+    if kind == 16:
+        return 1 - 2 ** (-10 * t)
+    if kind == 17:
+        return 2 ** (10 * (t - 1))
+    if kind == 18:
+        return math.sqrt(1 - (t - 1) ** 2)
+    return 1 - math.sqrt(1 - t * t)
+
+
+def _ease_back_elastic(kind: int, t: float) -> float:
+    """20~29：Back / Elastic / Bounce，含各自的三段式 In-Out。"""
+    c1, c3 = 1.70158, 2.70158
+    if kind in (20, 21):
+        if kind == 20:
+            return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+        return c3 * t ** 3 - c1 * t ** 2
+    if kind == 23:
+        c2 = c1 * 1.525
+        if t < 0.5:
+            return (2 * t) ** 2 * ((c2 + 1) * 2 * t - c2) / 2
+        return ((2 * t - 2) ** 2 * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2
+    if kind == 22:
+        if t < 0.5:
+            return (1 - math.sqrt(1 - (2 * t) ** 2)) / 2
+        return (math.sqrt(1 - (-2 * t + 2) ** 2) + 1) / 2
+    if kind in (24, 25):
+        wave = math.sin((t * 10 - 0.75) * (2 * math.pi / 3))
+        if kind == 24:
+            return -2 ** (-10 * t) * wave + 1
+        return 2 ** (10 * t - 10) * wave
+    if kind == 26:
+        return _ease_out_bounce(t)
+    if kind == 27:
+        return 1 - _ease_out_bounce(1 - t)
+    if kind == 28:
+        if t < 0.5:
+            return (1 - _ease_out_bounce(1 - 2 * t)) / 2
+        return (1 + _ease_out_bounce(2 * t - 1)) / 2
+    wave = math.sin((t * 20 - 10.75) * (2 * math.pi / 4.5))
+    if t < 0.5:
+        return -(2 ** (20 * t - 10) * wave) / 2
+    return (2 ** (-20 * t + 10) * wave) / 2 + 1
+
+
+def easing_value(kind: int, t: float) -> float:
+    """按 RPE 的缓动编号求进度；PEC 只认编号，所以这里必须自己算。"""
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    if kind <= 15:
+        return _ease_poly(kind, t)
+    if kind <= 19:
+        return _ease_expo_circ(kind, t)
+    return _ease_back_elastic(kind, t)
+
+
+def _num(value: float) -> str:
+    """PEC 里 -0.000 会让某些解析器读出负零，统一压成正的。"""
+    text = f"{value:.3f}"
+    return "0.000" if text == "-0.000" else text
+
+
+def _layer0(line: dict) -> dict:
+    layers = line.get("eventLayers") or []
+    return layers[0] if layers else {}
+
+
+def _chain_edges(events: list[dict]) -> set[float]:
+    edges: set[float] = set()
+    for ev in events:
+        edges.add(beat_value(ev["startTime"]))
+        edges.add(beat_value(ev["endTime"]))
+    return edges
+
+
+def _event_value(events: list[dict], beat: float) -> float:
+    """PEC 把 XY 合成一条缓动，合成前得先知道两通道在分界拍上的值。
+
+    区间取左闭右开：事件结束的那一拍已经是下一段的新值，取错会出现一帧旧状态。
+    """
+    if not events:
+        return 0.0
+    for ev in events:
+        start = beat_value(ev["startTime"])
+        end = beat_value(ev["endTime"])
+        if start - 1e-9 <= beat < end - 1e-9:
+            progress = (beat - start) / (end - start)
+            return ev["start"] + (ev["end"] - ev["start"]) * easing_value(ev["easingType"], progress)
+    return events[-1]["end"]
+
+
+def _easing_between(x_events: list[dict], y_events: list[dict], t0: float, t1: float) -> int:
+    """X 通道的段优先，因为 cm 只有一条缓动，位置误差主要看 X 的走向。"""
+    for events in (x_events, y_events):
+        for ev in events:
+            if abs(beat_value(ev["startTime"]) - t0) < 1e-6 and abs(beat_value(ev["endTime"]) - t1) < 1e-6:
+                return ev["easingType"]
+    return 1
+
+
+def _pec_move_rows(line_index: int, x_events: list[dict], y_events: list[dict]) -> list[str]:
+    edges = sorted(_chain_edges(x_events) | _chain_edges(y_events))
+    rows: list[str] = []
+    for t0, t1 in zip(edges, edges[1:]):
+        x0, x1 = pec_x(_event_value(x_events, t0)), pec_x(_event_value(x_events, t1))
+        y0, y1 = pec_y(_event_value(y_events, t0)), pec_y(_event_value(y_events, t1))
+        if abs(x1 - x0) < 1e-6 and abs(y1 - y0) < 1e-6:
+            continue
+        if t1 - t0 < 1e-9:
+            rows.append(f"cp {line_index} {_num(t0)} {_num(x1)} {_num(y1)}")
+            continue
+        easing = _easing_between(x_events, y_events, t0, t1)
+        rows.append(f"cm {line_index} {_num(t0)} {_num(t1)} {_num(x1)} {_num(y1)} {easing}")
+    return rows
+
+
+def _pec_rotate_rows(line_index: int, events: list[dict]) -> list[str]:
+    rows: list[str] = []
+    for ev in events:
+        if abs(ev["start"] - ev["end"]) < 1e-6:
+            continue
+        t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+        angle = -ev["end"]  # PEC 顺时针为正，RPE 反过来
+        if t1 - t0 < 1e-9:
+            rows.append(f"cd {line_index} {_num(t0)} {_num(angle)}")
+        else:
+            rows.append(f"cr {line_index} {_num(t0)} {_num(t1)} {_num(angle)} {ev['easingType']}")
+    return rows
+
+
+def _pec_alpha_rows(line_index: int, events: list[dict]) -> list[str]:
+    rows: list[str] = []
+    for ev in events:
+        if abs(ev["start"] - ev["end"]) < 1e-6:
+            continue
+        t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+        if t1 - t0 < 1e-9:
+            rows.append(f"ca {line_index} {_num(t0)} {_num(ev['end'])}")
+        else:
+            rows.append(f"cf {line_index} {_num(t0)} {_num(t1)} {_num(ev['end'])}")
+    return rows
+
+
+def _pec_speed_rows(line_index: int, events: list[dict]) -> list[str]:
+    """PEC 的速度没有缓动，只能把每段起点当瞬时事件写。"""
+    rows: list[str] = []
+    for ev in events:
+        if abs(ev["start"] - ev["end"]) < 1e-6:
+            continue
+        t0 = beat_value(ev["startTime"])
+        rows.append(f"cv {line_index} {_num(t0)} {_num(PEC_SPEED_BASE * ev['end'])}")
+    return rows
+
+
+def _pec_note_rows(line_index: int, notes: list[dict]) -> list[str]:
+    rows: list[str] = []
+    for note in notes:
+        beat = beat_value(note["startTime"]) * PEC_NOTE_TICK
+        x = pec_x(note["positionX"])
+        side = 1 if note["above"] == 1 else 2
+        tail = ""
+        if abs(note["speed"] - 1.0) > 1e-6:
+            tail += f"\n# {note['speed']:.2f}"
+        if abs(note["size"] - 1.0) > 1e-6:
+            tail += f"\n& {note['size']:.2f}"
+        if note["type"] == 2:
+            end = beat_value(note["endTime"]) * PEC_NOTE_TICK
+            rows.append(f"n2 {line_index} {_num(beat)} {_num(end)} {_num(x)} {side} {note['isFake']}{tail}")
+        else:
+            rows.append(f"n{note['type']} {line_index} {_num(beat)} {_num(x)} {side} {note['isFake']}{tail}")
+    return rows
+
+
+def _pec_anchor_rows(line_index: int, layer: dict) -> list[str]:
+    """PEC 没有默认值，不先钉一条 0 拍锚点，线会从原点飞进来。"""
+    x_events = layer.get("moveXEvents", [])
+    y_events = layer.get("moveYEvents", [])
+    rot_events = layer.get("rotateEvents", [])
+    alpha_events = layer.get("alphaEvents", [])
+    speed_events = layer.get("speedEvents", [])
+    x = pec_x(_event_value(x_events, 0.0)) if x_events else pec_x(0.0)
+    y = pec_y(_event_value(y_events, 0.0)) if y_events else pec_y(0.0)
+    angle = -_event_value(rot_events, 0.0) if rot_events else 0.0
+    alpha = _event_value(alpha_events, 0.0) if alpha_events else 255.0
+    speed = PEC_SPEED_BASE * _event_value(speed_events, 0.0) if speed_events else PEC_SPEED_BASE
+    return [
+        f"cp {line_index} 0.000 {_num(x)} {_num(y)}",
+        f"cd {line_index} 0.000 {_num(angle)}",
+        f"ca {line_index} 0.000 {_num(alpha)}",
+        f"cv {line_index} 0.000 {_num(speed)}",
+    ]
+
+
+def to_pec(chart: dict) -> str:
+    """RPE json 转 PEC 文本；字段顺序按 PE 文档，第一行是 offset。"""
+    lines = chart["judgeLineList"]
+    if len(lines) > PEC_MAX_LINES:
+        raise PhiLError(f"PEC 最多 {PEC_MAX_LINES} 条判定线，这份有 {len(lines)} 条")
+    rows = [str(int(chart["META"].get("offset", 0)))]
+    rows.append(f"bp 0.000 {_num(chart['BPMList'][0]['bpm'])}")
+    for index, line in enumerate(lines):
+        layer = _layer0(line)
+        rows += _pec_anchor_rows(index, layer)
+        rows += _pec_move_rows(index, layer.get("moveXEvents", []), layer.get("moveYEvents", []))
+        rows += _pec_rotate_rows(index, layer.get("rotateEvents", []))
+        rows += _pec_alpha_rows(index, layer.get("alphaEvents", []))
+        rows += _pec_speed_rows(index, layer.get("speedEvents", []))
+    for index, line in enumerate(lines):
+        rows += _pec_note_rows(index, line["notes"])
+    return "\n".join(rows) + "\n"
+
+
 def split_fields(text: str) -> list[str]:
     """@meta 的值允许带空格，按 shell 分词把引号内的一整段当单个字段。"""
     return shlex.split(text, posix=False)
@@ -416,12 +720,16 @@ def compile_source(source: str) -> dict:
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(prog="phil", description="PhiL -> RPE chart.json")
+    parser = argparse.ArgumentParser(prog="phil", description="PhiL -> RPE chart.json / PEC")
     sub = parser.add_subparsers(dest="command", required=True)
-    build = sub.add_parser("build", help="compile a .phil file")
+    build = sub.add_parser("build", help="compile a .phil file to RPE json")
     build.add_argument("source")
     build.add_argument("-o", "--output")
     build.add_argument("--check", action="store_true", help="compile but write nothing")
+    pec = sub.add_parser("pec", help="compile a .phil file to PEC text")
+    pec.add_argument("source")
+    pec.add_argument("-o", "--output")
+    pec.add_argument("--check", action="store_true", help="compile but write nothing")
     args = parser.parse_args()
 
     path = Path(args.source)
@@ -437,6 +745,17 @@ def main() -> int:
     notes = sum(len(line["notes"]) for line in chart["judgeLineList"])
     print(f"{path.name}: {len(chart['judgeLineList'])} 条线, {notes} 个 note")
     if args.check:
+        return 0
+
+    if args.command == "pec":
+        try:
+            text = to_pec(chart)
+        except PhiLError as err:
+            print(f"{path.name}: {err}", file=sys.stderr)
+            return 1
+        target = Path(args.output) if args.output else path.with_suffix(".pec")
+        target.write_text(text, encoding="utf-8")
+        print(f"-> {target}")
         return 0
 
     target = Path(args.output) if args.output else path.with_suffix(".json")
