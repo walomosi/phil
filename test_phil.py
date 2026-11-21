@@ -181,40 +181,40 @@ R0.5+1
 
 
 class LibraryTest(unittest.TestCase):
-    def _write(self, tmp: str, name: str, text: str) -> Path:
-        target = Path(tmp) / name
+    def _write(self, work_dir: str, name: str, text: str) -> Path:
+        target = Path(work_dir) / name
         target.write_text(text, encoding="utf-8")
         return target
 
     def test_imported_function_runs(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._write(tmp, "lib.phil", "she:(mark l) {\n  @$l.al [0:0] 255 lin 0\n}\n")
-            chart_file = self._write(tmp, "c.phil", "@import lib.phil\n@line L0 z 0\nshe:(mark L0)\n")
+        with tempfile.TemporaryDirectory() as work_dir:
+            self._write(work_dir, "lib.phil", "she:(mark l) {\n  @$l.al [0:0] 255 lin 0\n}\n")
+            chart_file = self._write(work_dir, "c.phil", "@import lib.phil\n@line L0 z 0\nshe:(mark L0)\n")
             chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
             self.assertTrue(chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"])
 
     def test_library_rejects_notes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._write(tmp, "bad.phil", "[0:0]\nQ0.5\n")
-            chart_file = self._write(tmp, "c.phil", "@import bad.phil\n@line L0 z 0\n")
+        with tempfile.TemporaryDirectory() as work_dir:
+            self._write(work_dir, "bad.phil", "[0:0]\nQ0.5\n")
+            chart_file = self._write(work_dir, "c.phil", "@import bad.phil\n@line L0 z 0\n")
             with self.assertRaises(PhiLError):
                 compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
 
     def test_local_definition_wins(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._write(tmp, "lib.phil", "she:(paint l) {\n  @$l.al [0:0] 10 lin 0\n}\n")
+        with tempfile.TemporaryDirectory() as work_dir:
+            self._write(work_dir, "lib.phil", "she:(paint l) {\n  @$l.al [0:0] 10 lin 0\n}\n")
             chart_file = self._write(
-                tmp, "c.phil",
+                work_dir, "c.phil",
                 "@import lib.phil\nshe:(paint l) {\n  @$l.al [0:0] 200 lin 0\n}\n@line L0 z 0\nshe:(paint L0)\n")
             chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
             alphas = chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"]
             self.assertEqual(alphas[-1]["end"], 200.0)
 
     def test_import_cycle_terminates(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self._write(tmp, "a.phil", "@import b.phil\nshe:(one l) {\n  @$l.al [0:0] 1 lin 0\n}\n")
-            self._write(tmp, "b.phil", "@import a.phil\nshe:(two l) {\n  @$l.al [0:0] 2 lin 0\n}\n")
-            chart_file = self._write(tmp, "c.phil", "@import a.phil\n@line L0 z 0\nshe:(two L0)\n")
+        with tempfile.TemporaryDirectory() as work_dir:
+            self._write(work_dir, "a.phil", "@import b.phil\nshe:(one l) {\n  @$l.al [0:0] 1 lin 0\n}\n")
+            self._write(work_dir, "b.phil", "@import a.phil\nshe:(two l) {\n  @$l.al [0:0] 2 lin 0\n}\n")
+            chart_file = self._write(work_dir, "c.phil", "@import a.phil\n@line L0 z 0\nshe:(two L0)\n")
             chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
             self.assertTrue(chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"])
 
@@ -270,8 +270,8 @@ class SliceTest(unittest.TestCase):
 
 class PreviewHtmlTest(unittest.TestCase):
     def test_chart_is_embedded(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "p.html"
+        with tempfile.TemporaryDirectory() as work_dir:
+            target = Path(work_dir) / "p.html"
             write_preview_html(compile_source(BASE), target)
             text = target.read_text(encoding="utf-8")
             self.assertIn('id="phil-chart"', text)
@@ -385,8 +385,8 @@ Q0.5
 """
 
     def test_zip_contains_manifest_and_audio(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with tempfile.TemporaryDirectory() as work_dir:
+            root = Path(work_dir)
             (root / "song.mp3").write_bytes(b"ID3fake")
             (root / "chart.phil").write_text(self.SOURCE, encoding="utf-8")
             chart = compile_source(self.SOURCE, root)

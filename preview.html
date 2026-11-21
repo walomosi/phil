@@ -315,19 +315,19 @@ function paint() {
   timeLabel.textContent = `${seconds.toFixed(2)} / ${total.toFixed(2)}`;
 }
 
-function loadChart(data, name, startBeat = 0) {
-  if (!data || !Array.isArray(data.judgeLineList)) {
+function loadChart(payload, name, startBeat = 0) {
+  if (!payload || !Array.isArray(payload.judgeLineList)) {
     statusLabel.textContent = '这不像 RPE 谱面：找不到 judgeLineList';
     return;
   }
-  chart = data;
+  chart = payload;
   chartEndBeat = chartDuration();
   const linePick = document.getElementById('pline');
   linePick.innerHTML = '';
-  chart.judgeLineList.forEach((item, idx) => {
+  chart.judgeLineList.forEach((entry, idx) => {
     const option = document.createElement('option');
     option.value = String(idx);
-    option.textContent = `${item.Name || 'L' + idx}（${item.notes.length}）`;
+    option.textContent = `${entry.Name || 'L' + idx}（${entry.notes.length}）`;
     linePick.appendChild(option);
   });
   seek.value = chartEndBeat ? String(Math.min(Math.max(startBeat, 0) / chartEndBeat, 1)) : '0';
@@ -599,7 +599,7 @@ if (inlineNode) {
 } else if (autoChart) {
   loadedName = autoChart;
   fetch(autoChart).then((r) => r.json())
-    .then((data) => loadChart(data, autoChart, autoBeat))
+    .then((payload) => loadChart(payload, autoChart, autoBeat))
     .catch((err) => { statusLabel.textContent = '自动载入失败：' + err.message; });
 
   if (location.protocol.startsWith('http')) {

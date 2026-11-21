@@ -80,10 +80,10 @@ class PhiLError(Exception):
     pass
 
 
-def beat_array(value: float, denom: int = BEAT_DENOM) -> list[int]:
+def beat_array(field_value: float, denom: int = BEAT_DENOM) -> list[int]:
     """RPE stores time as [whole, numerator, denominator], all in beats."""
-    whole = int(value // 1)
-    frac = value - whole
+    whole = int(field_value // 1)
+    frac = field_value - whole
     num = int(round(frac * denom))
     if num >= denom:
         whole += 1
@@ -96,12 +96,12 @@ def beat_value(arr: list[int]) -> float:
     return arr[0] + arr[1] / arr[2]
 
 
-def stage_x(value: float) -> float:
-    return round((value - 0.5) * STAGE_W, 3)
+def stage_x(field_value: float) -> float:
+    return round((field_value - 0.5) * STAGE_W, 3)
 
 
-def stage_y(value: float) -> float:
-    return round((value - 0.5) * STAGE_H, 3)
+def stage_y(field_value: float) -> float:
+    return round((field_value - 0.5) * STAGE_H, 3)
 
 
 _EXPR_TOKEN = re.compile(
@@ -148,35 +148,35 @@ class _ExprParser:
         return token
 
     def parse(self) -> float:
-        value = self.add()
+        field_value = self.add()
         if self.pos != len(self.tokens):
             raise PhiLError(f"表达式后面多出来 {self.peek()!r}")
-        return value
+        return field_value
 
     def add(self) -> float:
-        value = self.mul()
+        field_value = self.mul()
         while self.peek() in ("+", "-"):
             op = self.take()
             right = self.mul()
-            value = value + right if op == "+" else value - right
-        return value
+            field_value = field_value + right if op == "+" else field_value - right
+        return field_value
 
     def mul(self) -> float:
-        value = self.unary()
+        field_value = self.unary()
         while self.peek() in ("*", "/", "%"):
             op = self.take()
             right = self.unary()
             if op == "*":
-                value *= right
+                field_value *= right
             elif op == "/":
                 if abs(right) < 1e-12:
                     raise PhiLError("表达式里除以 0 了")
-                value /= right
+                field_value /= right
             else:
                 if abs(right) < 1e-12:
                     raise PhiLError("表达式里对 0 取余了")
-                value %= right
-        return value
+                field_value %= right
+        return field_value
 
     def unary(self) -> float:
         if self.peek() in ("+", "-"):
@@ -194,9 +194,9 @@ class _ExprParser:
     def atom(self) -> float:
         token = self.take()
         if token == "(":
-            value = self.add()
+            field_value = self.add()
             self.take(")")
-            return value
+            return field_value
         if token.startswith("$"):
             name = token[1:]
             if name not in self.variables:
@@ -208,13 +208,13 @@ class _ExprParser:
             return CONSTANTS[token]
         if token in FUNCTIONS:
             self.take("(")
-            args = [self.add()]
+            argument_words = [self.add()]
             while self.peek() == ",":
                 self.take()
-                args.append(self.add())
+                argument_words.append(self.add())
             self.take(")")
             try:
-                return float(FUNCTIONS[token](*args))
+                return float(FUNCTIONS[token](*argument_words))
             except TypeError as err:
                 raise PhiLError(f"函数 {token} 的参数不对：{err}") from err
         raise PhiLError(f"表达式里不认识 {token!r}")
@@ -240,7 +240,7 @@ def _tint_channels(token: str, label: str, variables: dict | None) -> list[int]:
     if len(parts) != 3:
         raise PhiLError(f"{label} 要写成 R,G,B 三个数，收到 {token!r}")
     values = [int(round(evaluate(piece, variables))) for piece in parts]
-    if any(value < 0 or value > 255 for value in values):
+    if any(field_value < 0 or field_value > 255 for field_value in values):
         raise PhiLError(f"{label} 的每个分量要在 0~255，收到 {token!r}")
     return values
 
@@ -308,11 +308,11 @@ def parse_note_attrs(text: str, variables: dict | None = None) -> dict:
         if not match:
             raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s/f/j/t/T/h")
         key, raw = match.groups()
-        value = evaluate(raw, variables)
+        field_value = evaluate(raw, variables)
         low, high = NOTE_ATTR_LIMITS.get(key, (float("-inf"), float("inf")))
-        if not low <= value <= high:
-            raise PhiLError(f"note 的 {key} 应在 {low:g}~{high:g}，给了 {value:g}")
-        attrs[key] = value
+        if not low <= field_value <= high:
+            raise PhiLError(f"note 的 {key} 应在 {low:g}~{high:g}，给了 {field_value:g}")
+        attrs[key] = field_value
     return attrs
 
 
@@ -364,25 +364,25 @@ class PhiLCompiler:
         while cursor < len(rest):
             piece = rest[cursor]
             if "=" in piece:
-                key, value = piece.split("=", 1)
+                key, field_value = piece.split("=", 1)
                 cursor += 1
             else:
                 if cursor + 1 >= len(rest):
                     raise PhiLError(f"@line 的 {piece} 后面缺值")
-                key, value = piece, rest[cursor + 1]
+                key, field_value = piece, rest[cursor + 1]
                 cursor += 2
             if key in ("z", "zorder"):
-                opts["z"] = value
+                opts["z"] = field_value
             elif key == "father":
-                opts["father"] = value
+                opts["father"] = field_value
             elif key == "group":
-                opts["group"] = value
+                opts["group"] = field_value
             elif key == "cover":
-                opts["cover"] = value
+                opts["cover"] = field_value
             elif key == "anchor":
-                opts["anchor"] = value
+                opts["anchor"] = field_value
             elif key == "rotate":
-                opts["rotate"] = value
+                opts["rotate"] = field_value
             else:
                 raise PhiLError(f"@line 不认识属性 {key}")
 
@@ -412,30 +412,30 @@ class PhiLCompiler:
             raise PhiLError("@meta 要成对的键和值")
         for i in range(0, len(tokens), 2):
             key, raw = tokens[i], tokens[i + 1]
-            value = raw.strip('"')
+            field_value = raw.strip('"')
             if key == "bpm":
-                self.bpm = evaluate(value, self.vars)
+                self.bpm = evaluate(field_value, self.vars)
                 self.bpm_points = [(0.0, self.bpm)]
             elif key == "meter":
-                self.bar_beats = int(evaluate(value, self.vars))
+                self.bar_beats = int(evaluate(field_value, self.vars))
             elif key == "offset":
-                self.meta["offset"] = int(evaluate(value, self.vars))
+                self.meta["offset"] = int(evaluate(field_value, self.vars))
             elif key in ("name", "charter", "composer", "song", "level", "id",
                          "background", "illustration"):
-                self.meta[key] = value
+                self.meta[key] = field_value
             elif key in ("difficulty", "dif"):
-                self.meta["difficulty"] = int(evaluate(value, self.vars))
+                self.meta["difficulty"] = int(evaluate(field_value, self.vars))
             else:
                 raise PhiLError(f"@meta 不认识 {key}")
 
-    def add_bpm(self, value: float, at_beat: float | None) -> None:
+    def add_bpm(self, field_value: float, at_beat: float | None) -> None:
         at = self.current_beat if at_beat is None else at_beat
-        if value <= 0:
+        if field_value <= 0:
             raise PhiLError("BPM 得大于 0")
         if at < 0:
             raise PhiLError("BPM 变化点不能是负拍")
         points = [p for p in self.bpm_points if abs(p[0] - at) > 1e-9]
-        points.append((at, value))
+        points.append((at, field_value))
         points.sort(key=lambda p: p[0])
         self.bpm_points = points
 
@@ -485,15 +485,15 @@ class PhiLCompiler:
             if "=" not in token:
                 raise PhiLError(f"@copy 的参数要写成 key=value，收到 {token!r}")
             key, raw = token.split("=", 1)
-            value = evaluate(raw, self.vars)
+            field_value = evaluate(raw, self.vars)
             if key == "mirror":
-                mirror = bool(int(value))
+                mirror = bool(int(field_value))
             elif key == "dx":
-                dx = value
+                dx = field_value
             elif key == "dy":
-                dy = value
+                dy = field_value
             elif key == "dt":
-                dt = value
+                dt = field_value
             else:
                 raise PhiLError(f"@copy 不认识 {key}")
 
@@ -526,15 +526,15 @@ class PhiLCompiler:
         self.current_layer = 0
 
     @staticmethod
-    def _shift_x(value: float, mirror: bool, dx: float) -> float:
-        norm = value / STAGE_W + 0.5
+    def _shift_x(field_value: float, mirror: bool, dx: float) -> float:
+        norm = field_value / STAGE_W + 0.5
         if mirror:
             norm = 1.0 - norm
         return round(((norm + dx) - 0.5) * STAGE_W, 3)
 
     @staticmethod
-    def _shift_y(value: float, dy: float) -> float:
-        return round(value + dy * STAGE_H, 3)
+    def _shift_y(field_value: float, dy: float) -> float:
+        return round(field_value + dy * STAGE_H, 3)
 
     def _active_layer(self, line: dict) -> dict:
         layers = line["layers"]
@@ -996,9 +996,9 @@ def easing_value(kind: int, t: float) -> float:
     return _ease_back_elastic(kind, t)
 
 
-def _num(value: float) -> str:
+def _num(field_value: float) -> str:
     """PEC 里 -0.000 会让某些解析器读出负零，统一压成正的。"""
-    text = f"{value:.3f}"
+    text = f"{field_value:.3f}"
     return "0.000" if text == "-0.000" else text
 
 
@@ -1113,12 +1113,12 @@ def _pec_note_rows(line_index: int, notes: list[dict]) -> list[str]:
     return rows
 
 
-def _pins_zero(events: list[dict], value: float) -> bool:
+def _pins_zero(events: list[dict], field_value: float) -> bool:
     """0 拍上已经有同值的瞬时事件，锚点再写一遍就是重复行。"""
     for ev in events:
         if abs(beat_value(ev["startTime"])) > 1e-9:
             continue
-        if abs(ev["start"] - ev["end"]) < 1e-6 and abs(ev["end"] - value) < 1e-6:
+        if abs(ev["start"] - ev["end"]) < 1e-6 and abs(ev["end"] - field_value) < 1e-6:
             return True
     return False
 
@@ -1169,8 +1169,8 @@ _NOTE_KEYS = {1: "Q", 4: "W", 3: "E", 2: "R"}
 DEFAULT_VISIBLE = 999999.0
 
 
-def _short(value: float) -> str:
-    text = f"{value:.4f}".rstrip("0").rstrip(".")
+def _short(field_value: float) -> str:
+    text = f"{field_value:.4f}".rstrip("0").rstrip(".")
     return "0" if text in ("", "-0") else text
 
 
@@ -1263,17 +1263,17 @@ def _note_block(notes: list[dict]) -> list[str]:
     return rows
 
 
-def _fmt_channel(channel: str, value: float) -> str:
+def _fmt_channel(channel: str, field_value: float) -> str:
     if channel == "mx":
-        return _short(_norm_x(value))
+        return _short(_norm_x(field_value))
     if channel == "my":
-        return _short(_norm_y(value))
-    return _short(value)
+        return _short(_norm_y(field_value))
+    return _short(field_value)
 
 
-def _event_row(name: str, channel: str, ev: dict, value: str | None = None) -> str:
+def _event_row(name: str, channel: str, ev: dict, field_value: str | None = None) -> str:
     t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
-    shown = value if value is not None else _fmt_channel(channel, ev["end"])
+    shown = field_value if field_value is not None else _fmt_channel(channel, ev["end"])
     code = EASING_NAME.get(ev["easingType"], "lin")
     return f"@{name}.{channel} {_beat_str(t0)} {shown} {code} {_short(t1 - t0)}"
 
@@ -1330,16 +1330,16 @@ def _meta_rows(chart: dict) -> list[str]:
     pieces = ["@meta"]
     for key in ("offset", "level", "name", "charter", "composer", "song",
                 "id", "difficulty", "background", "illustration"):
-        value = meta.get(key)
-        if value in (None, ""):
+        field_value = meta.get(key)
+        if field_value in (None, ""):
             continue
         if key == "difficulty":
-            if int(value):
-                pieces.append(f"difficulty {int(value)}")
-        elif isinstance(value, str):
-            pieces.append(f'{key} "{value}"')
+            if int(field_value):
+                pieces.append(f"difficulty {int(field_value)}")
+        elif isinstance(field_value, str):
+            pieces.append(f'{key} "{field_value}"')
         else:
-            pieces.append(f"{key} {value}")
+            pieces.append(f"{key} {field_value}")
     if len(pieces) > 1:
         rows.append(" ".join(pieces))
     return rows
@@ -1539,12 +1539,12 @@ def expand_macro(row: str, macros: dict[str, tuple[list[str], list[str]]], depth
     if name not in macros:
         raise PhiLError(f"调用了没定义的函数 {name}")
     params, body = macros[name]
-    args = args_raw.split()
-    if len(args) != len(params):
-        raise PhiLError(f"{name} 要 {len(params)} 个参数，给了 {len(args)}")
+    argument_words = args_raw.split()
+    if len(argument_words) != len(params):
+        raise PhiLError(f"{name} 要 {len(params)} 个参数，给了 {len(argument_words)}")
     bound = body
-    for param, arg in zip(params, args):
-        bound = [chunk.replace(f"${param}", arg) for chunk in bound]
+    for slot_name, arg in zip(params, argument_words):
+        bound = [chunk.replace(f"${slot_name}", arg) for chunk in bound]
     expanded: list[str] = []
     for chunk in bound:
         expanded.extend(expand_macro(chunk, macros, depth + 1))
@@ -1660,19 +1660,19 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
             compiler.add_bpm(evaluate(parts[0], compiler.vars), at_beat)
             continue
         if row.startswith("@grid"):
-            value = row[len("@grid"):].strip()
-            compiler.grid = 0.0 if value in ("off", "0") else evaluate(value, compiler.vars)
+            field_value = row[len("@grid"):].strip()
+            compiler.grid = 0.0 if field_value in ("off", "0") else evaluate(field_value, compiler.vars)
             if compiler.grid < 0:
                 raise PhiLError("@grid 不能是负数")
             continue
         if row.startswith("@sec"):
-            value = row[len("@sec"):].strip()
-            if not value:
+            field_value = row[len("@sec"):].strip()
+            if not field_value:
                 raise PhiLError("@sec 后面要跟秒数")
-            if value.startswith("+"):
-                seconds = compiler.beat_seconds(compiler.current_beat) + evaluate(value[1:], compiler.vars)
+            if field_value.startswith("+"):
+                seconds = compiler.beat_seconds(compiler.current_beat) + evaluate(field_value[1:], compiler.vars)
             else:
-                seconds = evaluate(value, compiler.vars)
+                seconds = evaluate(field_value, compiler.vars)
             compiler.current_beat = compiler.beat_at_seconds(seconds)
             continue
         if row.startswith("@ease"):
@@ -1764,8 +1764,8 @@ def _slug(name: str) -> str:
     return cleaned or "chart"
 
 
-def _yaml_quote(value: object) -> str:
-    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+def _yaml_quote(field_value: object) -> str:
+    text = str(field_value).replace("\\", "\\\\").replace('"', '\\"')
     return f'"{text}"'
 
 
@@ -1813,8 +1813,8 @@ def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | N
 
     archive = out_root / f"{folder.name}.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for item in sorted(folder.iterdir()):
-            bundle.write(item, item.name)
+        for list_entry in sorted(folder.iterdir()):
+            bundle.write(list_entry, list_entry.name)
     return archive
 
 
@@ -1931,7 +1931,7 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                     "ok": True,
                     "chart": chart,
                     "lines": len(chart["judgeLineList"]),
-                    "notes": sum(len(item["notes"]) for item in chart["judgeLineList"]),
+                    "notes": sum(len(list_entry["notes"]) for list_entry in chart["judgeLineList"]),
                 }
             elif self.path.startswith("/export"):
                 archive = phira_package(self.state["chart"], self.state["source"],
@@ -1944,7 +1944,7 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                 message = {
                     "ok": True, "chart": chart, "file": target.name,
                     "lines": len(chart["judgeLineList"]),
-                    "notes": sum(len(item["notes"]) for item in chart["judgeLineList"]),
+                    "notes": sum(len(list_entry["notes"]) for list_entry in chart["judgeLineList"]),
                 }
             else:
                 self.send_error(404)
@@ -1961,8 +1961,8 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt: str, *args) -> None:
-        sys.stderr.write("editor: " + (fmt % args) + "\n")
+    def log_message(self, fmt: str, *argument_words) -> None:
+        sys.stderr.write("editor: " + (fmt % argument_words) + "\n")
 
 
 def serve_editor(source: Path, port: int = EDITOR_PORT, open_window: bool = True) -> None:
@@ -1981,41 +1981,41 @@ def serve_editor(source: Path, port: int = EDITOR_PORT, open_window: bool = True
         server.server_close()
 
 
-def _run_editor(args) -> int:
-    source = Path(args.source)
+def _run_editor(argument_words) -> int:
+    source = Path(argument_words.source)
     if not source.is_file():
         print(f"找不到 {source}", file=sys.stderr)
         return 2
     try:
-        serve_editor(source, args.port, not args.no_open)
+        serve_editor(source, argument_words.port, not argument_words.no_open)
     except OSError as err:
-        print(f"端口 {args.port} 起不来：{err}", file=sys.stderr)
+        print(f"端口 {argument_words.port} 起不来：{err}", file=sys.stderr)
         return 1
     return 0
 
 
-def _run_decompile(args) -> int:
-    chart_path = Path(args.chart)
+def _run_decompile(argument_words) -> int:
+    chart_path = Path(argument_words.chart)
     if not chart_path.is_file():
         print(f"找不到 {chart_path}", file=sys.stderr)
         return 2
     chart = json.loads(chart_path.read_text(encoding="utf-8"))
     text = to_phil(chart)
-    target = Path(args.output) if args.output else chart_path.with_suffix(".phil")
+    target = Path(argument_words.output) if argument_words.output else chart_path.with_suffix(".phil")
     target.write_text(text, encoding="utf-8")
     lines = len(chart["judgeLineList"])
     print(f"{chart_path.name}: {lines} 条线 -> {target}")
     return 0
 
 
-def _run_slice(args) -> int:
-    chart_path = Path(args.chart)
+def _run_slice(argument_words) -> int:
+    chart_path = Path(argument_words.chart)
     if not chart_path.is_file():
         print(f"找不到 {chart_path}", file=sys.stderr)
         return 2
     chart = json.loads(chart_path.read_text(encoding="utf-8"))
     try:
-        start_text, end_text = args.beats.split(":")
+        start_text, end_text = argument_words.beats.split(":")
         start, end = float(start_text), float(end_text)
     except ValueError:
         print("--beats 要写成 8:16 这种", file=sys.stderr)
@@ -2023,12 +2023,12 @@ def _run_slice(args) -> int:
     if end <= start:
         print("--beats 的终点得比起点大", file=sys.stderr)
         return 2
-    if not 0 <= args.line < len(chart["judgeLineList"]):
-        print(f"第 {args.line} 条线不存在", file=sys.stderr)
+    if not 0 <= argument_words.line < len(chart["judgeLineList"]):
+        print(f"第 {argument_words.line} 条线不存在", file=sys.stderr)
         return 2
 
-    text = slice_function(chart, args.line, start, end, args.name, args.notes)
-    target = Path(args.output) if args.output else chart_path.with_suffix(".cut.phil")
+    text = slice_function(chart, argument_words.line, start, end, argument_words.name, argument_words.notes)
+    target = Path(argument_words.output) if argument_words.output else chart_path.with_suffix(".cut.phil")
     target.write_text(text, encoding="utf-8")
     print(f"{chart_path.name}: {start}~{end} 拍 -> {target}")
     return 0
@@ -2072,15 +2072,15 @@ def main() -> int:
     edit.add_argument("--port", type=int, default=EDITOR_PORT)
     edit.add_argument("--no-open", action="store_true", help="start the server without popping a window")
 
-    args = parser.parse_args()
-    if args.command == "decompile":
-        return _run_decompile(args)
-    if args.command == "slice":
-        return _run_slice(args)
-    if args.command == "editor":
-        return _run_editor(args)
+    argument_words = parser.parse_args()
+    if argument_words.command == "decompile":
+        return _run_decompile(argument_words)
+    if argument_words.command == "slice":
+        return _run_slice(argument_words)
+    if argument_words.command == "editor":
+        return _run_editor(argument_words)
 
-    path = Path(args.source)
+    path = Path(argument_words.source)
     if not path.is_file():
         print(f"找不到 {path}", file=sys.stderr)
         return 2
@@ -2097,34 +2097,34 @@ def main() -> int:
     except PhiLError as err:
         print(f"{path.name}: {err}", file=sys.stderr)
         return 1
-    if args.check:
+    if argument_words.check:
         return 0
 
-    if args.command == "pec":
+    if argument_words.command == "pec":
         try:
             text = to_pec(chart)
         except PhiLError as err:
             print(f"{path.name}: {err}", file=sys.stderr)
             return 1
-        target = Path(args.output) if args.output else path.with_suffix(".pec")
+        target = Path(argument_words.output) if argument_words.output else path.with_suffix(".pec")
         target.write_text(text, encoding="utf-8")
         print(f"-> {target}")
         return 0
 
     music = chart.pop("_music", None)
-    target = Path(args.output) if args.output else path.with_suffix(".json")
+    target = Path(argument_words.output) if argument_words.output else path.with_suffix(".json")
     target.write_text(json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"-> {target}")
 
-    if getattr(args, "phira", False):
-        out_root = Path(args.phira_dir) if args.phira_dir else path.parent / "out"
+    if getattr(argument_words, "phira", False):
+        out_root = Path(argument_words.phira_dir) if argument_words.phira_dir else path.parent / "out"
         archive = phira_package(chart, path, out_root, music)
         print(f"-> {archive}（丢进 Phira 本地导入）")
 
-    if args.preview:
+    if argument_words.preview:
         write_preview_html(chart, target.with_suffix(".preview.html"))
-    if args.serve:
-        serve_preview(target, args.port)
+    if argument_words.serve:
+        serve_preview(target, argument_words.port)
     return 0
 
 
