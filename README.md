@@ -78,7 +78,7 @@ python -m http.server 8123
 
 ## 还没验证的部分
 
-json 过了 21 个单元测试（字段齐、时间链连续、坐标换算、note 属性、宏展开、PEC 输出、错误路径），也用 `preview.html` 渲染核对过位置。但没在真 RPE 里打开——这台机器上装过又卸了，社区包的安装器会往 D 盘根目录撒文件、还捆一个 JDK。
+json 过了 23 个单元测试（字段齐、时间链连续、坐标换算、note 属性、宏展开、PEC 输出、错误路径），也用 `preview.html` 渲染核对过位置。但没在真 RPE 里打开——这台机器上装过又卸了，社区包的安装器会往 D 盘根目录撒文件、还捆一个 JDK。
 
 第一次用之前建议先拿一段 8 拍的小谱试一下，确认判定线位置和 note 高度符合预期。
 
@@ -92,5 +92,5 @@ test_phil.py   单元测试
 SPEC.md        语法规范
 preview.html   谱面预览器，零依赖
 build.cmd      检查 + 测试 + 编译示例
-examples/      demo.phil、demo.json、demo.pec
+examples/      demo.phil（语法全览）、fun.phil（24 拍小谱）、各自的 json 和 pec
 ```

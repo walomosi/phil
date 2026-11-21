@@ -2,5 +2,7 @@ __pycache__/
 *.pyc
 *.json
 !examples/demo.json
+!examples/fun.json
 *.pec
 !examples/demo.pec
+!examples/fun.pec
