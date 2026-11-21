@@ -8,11 +8,18 @@ Do not "fix" them from memory; RPE silently misloads unknown keys.
 from __future__ import annotations
 
 import argparse
+import functools
+import http.server
 import json
 import math
 import re
 import shlex
+import shutil
+import socketserver
+import subprocess
 import sys
+import threading
+import zipfile
 from pathlib import Path
 
 NOTE_TYPES = {"Q": 1, "W": 4, "E": 3, "R": 2}
@@ -46,9 +53,18 @@ HEAD_RE = re.compile(r"^\[(\d+):([0-9.]+)\]\s*(.*)$")
 MACRO_DEF_HEAD = re.compile(r"^she:\(\s*(\w+)\s*((?:\w+\s*)*)\)\s*\{$")
 MACRO_CALL = re.compile(r"^she:\(\s*(\w+)\s+([^)]*?)\s*\)$")
 EVENT_RE = re.compile(r"^@(\w+)\.(mv|mx|my|rot|al|sp)$")
-NOTE_ATTR_RE = re.compile(r"^([vyas])(-?[0-9.]+)$")
-NOTE_ATTR_LIMITS = {"a": (0.0, 255.0)}
+NOTE_ATTR_RE = re.compile(r"^([vyasf])(-?[0-9.]+)$")
+NOTE_TINT_RE = re.compile(r"^t(\d{1,3}),(\d{1,3}),(\d{1,3})$")
+NOTE_ATTR_LIMITS = {"a": (0.0, 255.0), "s": (0.0, 4.0), "f": (0.0, 10.0)}
 IMPORT_RE = re.compile(r"^@import\s+(\S.*)$")
+MUSIC_RE = re.compile(r'^@music\s+"?(.+?)"?$')
+BPM_AT_RE = re.compile(r"^@at\s+\[(\d+):([0-9.]+)\]$")
+CHANNELS = ("mx", "my", "rot", "al", "sp")
+LAYER_RE = re.compile(r"^layer\s+([0-9]+)\s*\{")
+
+
+def fresh_layer() -> dict:
+    return {"events": {c: [] for c in CHANNELS}, "cursor": {c: 0.0 for c in CHANNELS}}
 
 
 class PhiLError(Exception):
@@ -79,16 +95,23 @@ def stage_y(value: float) -> float:
     return round((value - 0.5) * STAGE_H, 3)
 
 
-def parse_note_attrs(text: str) -> dict[str, float]:
-    """note 后缀四件套：v 提前可见拍数 / y 纵向像素 / a 不透明度 / s 尺寸倍率。
+def parse_note_attrs(text: str) -> dict:
+    """note 后缀：v 提前可见拍数 / y 纵向像素 / a 不透明度 / s 尺寸 / f 下落倍率 / t 染色。
 
-    写在引号和问号后面，空格分隔，比如 Q0.5 v2 y40 a200 s0.8。
+    写在引号和问号后面，空格分隔，比如 Q0.5 v2 y40 a200 s0.8 t255,80,80。
     """
-    attrs: dict[str, float] = {}
+    attrs: dict = {}
     for token in text.split():
+        tint = NOTE_TINT_RE.match(token)
+        if tint:
+            parts = [int(part) for part in tint.groups()]
+            if any(part > 255 for part in parts):
+                raise PhiLError(f"tint 的每个分量要在 0~255，收到 {token!r}")
+            attrs["tint"] = parts
+            continue
         match = NOTE_ATTR_RE.match(token)
         if not match:
-            raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s")
+            raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s/f/t")
         key, raw = match.groups()
         value = float(raw)
         low, high = NOTE_ATTR_LIMITS.get(key, (float("-inf"), float("inf")))
@@ -114,37 +137,68 @@ class PhiLCompiler:
             "id": "phil",
             "song": "base.mp3",
             "background": "background.png",
+            "illustration": "",
             "composer": "",
             "charter": "",
             "level": "",
+            "difficulty": 0,
         }
         self.bpm = 120.0
+        self.bpm_points: list[tuple[float, float]] = [(0.0, 120.0)]
         self.bar_beats = 4
         self.lines: dict[str, dict] = {}
         self.line_order: list[str] = []
         self.current_line = "L0"
+        self.current_layer = 0
         self.current_beat = 0.0
+        self.music_source: str | None = None
 
     def _declare_line(self, tokens: list[str]) -> None:
         name = tokens[0]
         if name in self.lines:
             raise PhiLError(f"判定线 {name} 重复定义")
-        z_order, father = 0, -1
+        opts = {"z": "0", "father": "-1", "group": "0", "cover": "1",
+                "anchor": "0.5,0.5", "rotate": "1"}
         rest = tokens[1:]
-        for i in range(0, len(rest) - 1, 2):
-            key, value = rest[i], rest[i + 1]
-            if key == "z":
-                z_order = int(value)
+        cursor = 0
+        while cursor < len(rest):
+            piece = rest[cursor]
+            if "=" in piece:
+                key, value = piece.split("=", 1)
+                cursor += 1
+            else:
+                if cursor + 1 >= len(rest):
+                    raise PhiLError(f"@line 的 {piece} 后面缺值")
+                key, value = piece, rest[cursor + 1]
+                cursor += 2
+            if key in ("z", "zorder"):
+                opts["z"] = value
             elif key == "father":
-                father = value
+                opts["father"] = value
+            elif key == "group":
+                opts["group"] = value
+            elif key == "cover":
+                opts["cover"] = value
+            elif key == "anchor":
+                opts["anchor"] = value
+            elif key == "rotate":
+                opts["rotate"] = value
             else:
                 raise PhiLError(f"@line 不认识属性 {key}")
+
+        anchor_pair = [float(part) for part in opts["anchor"].split(",")]
+        if len(anchor_pair) != 2:
+            raise PhiLError("anchor 要写成 0.5,0.5")
+
         self.lines[name] = {
-            "z": z_order,
-            "father": father,
+            "z": int(opts["z"]),
+            "father": opts["father"],
+            "group": int(opts["group"]),
+            "cover": int(opts["cover"]),
+            "anchor": anchor_pair,
+            "rotate_with_father": bool(int(opts["rotate"])),
             "notes": [],
-            "events": {c: [] for c in ("mx", "my", "rot", "al", "sp")},
-            "cursor": {c: 0.0 for c in ("mx", "my", "rot", "al", "sp")},
+            "layers": {0: fresh_layer()},
         }
         self.line_order.append(name)
         if name != "L0" or len(self.line_order) == 1:
@@ -158,14 +212,50 @@ class PhiLCompiler:
             value = raw.strip('"')
             if key == "bpm":
                 self.bpm = float(value)
+                self.bpm_points = [(0.0, self.bpm)]
             elif key == "meter":
                 self.bar_beats = int(value)
             elif key == "offset":
                 self.meta["offset"] = int(float(value))
-            elif key in ("name", "charter", "composer", "song", "level", "id"):
+            elif key in ("name", "charter", "composer", "song", "level", "id",
+                         "background", "illustration"):
                 self.meta[key] = value
+            elif key in ("difficulty", "dif"):
+                self.meta["difficulty"] = int(value)
             else:
                 raise PhiLError(f"@meta 不认识 {key}")
+
+    def add_bpm(self, value: float, at_beat: float | None) -> None:
+        at = self.current_beat if at_beat is None else at_beat
+        if value <= 0:
+            raise PhiLError("BPM 得大于 0")
+        if at < 0:
+            raise PhiLError("BPM 变化点不能是负拍")
+        points = [p for p in self.bpm_points if abs(p[0] - at) > 1e-9]
+        points.append((at, value))
+        points.sort(key=lambda p: p[0])
+        self.bpm_points = points
+
+    def beat_seconds(self, beat: float) -> float:
+        """按 BPM 分段积分。变速点之间的拍数除以各自 BPM，再加起来。"""
+        seconds = 0.0
+        points = self.bpm_points
+        for idx, (start, bpm) in enumerate(points):
+            if beat <= start:
+                break
+            end = points[idx + 1][0] if idx + 1 < len(points) else float("inf")
+            span = min(beat, end) - start
+            if span > 0:
+                seconds += span * 60.0 / bpm
+        return seconds
+
+    def _active_layer(self, line: dict) -> dict:
+        layers = line["layers"]
+        if self.current_layer not in layers:
+            if self.current_layer >= 5:
+                raise PhiLError("事件层最多 5 层")
+            layers[self.current_layer] = fresh_layer()
+        return layers[self.current_layer]
 
     def _ensure_line(self, name: str) -> dict:
         if name not in self.lines:
@@ -191,19 +281,22 @@ class PhiLCompiler:
         attrs = parse_note_attrs(attr_text)
         for piece in positions.split(","):
             x = float(piece)
-            line["notes"].append({
+            note = {
                 "type": note_type,
                 "above": above,
                 "startTime": beat_array(at_beat),
                 "endTime": beat_array(at_beat + duration),
                 "positionX": stage_x(x),
                 "isFake": is_fake,
-                "speed": 1.0,
+                "speed": attrs.get("f", 1.0),
                 "size": attrs.get("s", 1.0),
                 "alpha": int(attrs.get("a", 255)),
                 "visibleTime": attrs.get("v", 999999.0),
                 "yOffset": attrs.get("y", 0.0),
-            })
+            }
+            if "tint" in attrs:
+                note["tint"] = attrs["tint"]
+            line["notes"].append(note)
 
     def add_event(self, head: str, tokens: list[str]) -> None:
         match = EVENT_RE.match(head)
@@ -211,6 +304,7 @@ class PhiLCompiler:
             raise PhiLError(f"事件头要写成 @线.通道，收到 {head!r}")
         line_name, channel = match.groups()
         line = self._ensure_line(line_name)
+        layer = self._active_layer(line)
         if len(tokens) < 4:
             raise PhiLError(f"{head} 缺字段，至少要 起点 值 缓动 时长")
         start_token = tokens[0]
@@ -221,7 +315,7 @@ class PhiLCompiler:
             raise PhiLError(f"缓动 {easing_name!r} 不在表里")
 
         if REL_TIME_RE.match(start_token):
-            start_beat = line["cursor"][channel] + float(REL_TIME_RE.match(start_token).group(1))
+            start_beat = layer["cursor"][channel] + float(REL_TIME_RE.match(start_token).group(1))
         else:
             start_beat = parse_time(start_token, self.bar_beats)
 
@@ -229,8 +323,8 @@ class PhiLCompiler:
             if len(values) != 2:
                 raise PhiLError(f"{head} 需要 x,y 两个值")
             x, y = (float(v) for v in values)
-            self._push_event(line, "mx", start_beat, duration, stage_x(x), self._last_value(line, "mx"), EASING[easing_name])
-            self._push_event(line, "my", start_beat, duration, stage_y(y), self._last_value(line, "my"), EASING[easing_name])
+            self._push_event(layer, "mx", start_beat, duration, stage_x(x), self._last_value(layer, "mx"), EASING[easing_name])
+            self._push_event(layer, "my", start_beat, duration, stage_y(y), self._last_value(layer, "my"), EASING[easing_name])
             return
 
         if len(values) != 1:
@@ -240,58 +334,67 @@ class PhiLCompiler:
             target = stage_x(target)
         elif channel == "my":
             target = stage_y(target)
-        self._push_event(line, channel, start_beat, duration, target, self._last_value(line, channel), EASING[easing_name])
+        self._push_event(layer, channel, start_beat, duration, target, self._last_value(layer, channel), EASING[easing_name])
 
     @staticmethod
-    def _last_value(line: dict, channel: str) -> float:
+    def _last_value(layer: dict, channel: str) -> float:
         """下一段的起点值要接上一条事件的结束值。cursor 记的是时间，别混用。"""
-        chain = line["events"][channel]
+        chain = layer["events"][channel]
         return chain[-1]["end"] if chain else 0.0
 
-    def _push_event(self, line: dict, channel: str, start: float, duration: float,
+    def _push_event(self, layer: dict, channel: str, start: float, duration: float,
                     target: float, previous: float, easing: int) -> None:
         if start < 0:
             raise PhiLError("事件起点不能是负拍")
-        line["events"][channel].append({
+        layer["events"][channel].append({
             "startTime": beat_array(start),
             "endTime": beat_array(start + duration),
             "start": round(previous, 3),
             "end": round(target, 3),
             "easingType": easing,
         })
-        line["cursor"][channel] = start + duration
+        layer["cursor"][channel] = start + duration
 
     def to_chart(self) -> dict:
         judge_lines = []
+        last_beat = 0.0
         for name in self.line_order:
             line = self.lines[name]
-            # 五个通道键要齐，哪怕空数组。少一个键 RPE 那边读不出来。
-            layer = {}
-            for key, field in (
-                ("mx", "moveXEvents"),
-                ("my", "moveYEvents"),
-                ("rot", "rotateEvents"),
-                ("al", "alphaEvents"),
-                ("sp", "speedEvents"),
-            ):
-                chain = line["events"].get(key) or []
-                layer[field] = self._finish_chain(chain) if chain else []
+            event_layers = []
+            for layer_no in sorted(line["layers"]):
+                payload = {}
+                for key, field in (
+                    ("mx", "moveXEvents"),
+                    ("my", "moveYEvents"),
+                    ("rot", "rotateEvents"),
+                    ("al", "alphaEvents"),
+                    ("sp", "speedEvents"),
+                ):
+                    chain = line["layers"][layer_no]["events"].get(key) or []
+                    payload[field] = self._finish_chain(chain) if chain else []
+                    for ev in chain:
+                        last_beat = max(last_beat, beat_value(ev["endTime"]))
+                event_layers.append(payload)
+            for note in line["notes"]:
+                last_beat = max(last_beat, beat_value(note["endTime"]))
             judge_lines.append({
-                "Group": 0,
+                "Group": line["group"],
                 "Name": name,
                 "Texture": "line.png",
-                "anchor": [0.5, 0.5],
-                "eventLayers": [layer],
+                "anchor": line["anchor"],
+                "eventLayers": event_layers,
                 "father": self._father_index(line["father"]),
-                "isCover": 0,
+                "isCover": line["cover"],
                 "notes": line["notes"],
                 "numOfNotes": len(line["notes"]),
                 "zOrder": line["z"],
+                "rotateWithFather": line["rotate_with_father"],
             })
         return {
-            "BPMList": [{"bpm": self.bpm, "startTime": [0, 0, 1]}],
+            "BPMList": [{"bpm": round(bpm, 4), "startTime": beat_array(at)}
+                        for at, bpm in self.bpm_points],
             "META": self.meta,
-            "chartTime": 0.0,
+            "chartTime": round(self.beat_seconds(last_beat), 3),
             "judgeLineGroup": [],
             "judgeLineList": judge_lines,
             "timeTags": [],
@@ -311,7 +414,10 @@ class PhiLCompiler:
     def _father_index(self, father: str | int) -> int:
         if isinstance(father, int):
             return father
-        return self.line_order.index(father)
+        try:
+            return int(father)
+        except ValueError:
+            return self.line_order.index(father)
 
     @staticmethod
     def _finish_chain(events: list[dict]) -> list[dict]:
@@ -718,6 +824,11 @@ def _note_token(note: dict) -> str:
         token += f" a{int(note['alpha'])}"
     if abs(note["size"] - 1.0) > 1e-6:
         token += f" s{_short(note['size'])}"
+    if abs(note.get("speed", 1.0) - 1.0) > 1e-6:
+        token += f" f{_short(note['speed'])}"
+    tint = note.get("tint") or note.get("color")
+    if tint:
+        token += " t" + ",".join(str(int(channel)) for channel in tint)
     return token
 
 
@@ -759,8 +870,7 @@ def _aligned(mx: list[dict], my: list[dict]) -> bool:
     return True
 
 
-def _event_block(name: str, layers: list[dict]) -> list[str]:
-    layer = layers[0] if layers else {}
+def _layer_rows(name: str, layer: dict) -> list[str]:
     mx = [e for e in layer.get("moveXEvents", []) if not _is_pad(e)]
     my = [e for e in layer.get("moveYEvents", []) if not _is_pad(e)]
     rows: list[str] = []
@@ -776,6 +886,46 @@ def _event_block(name: str, layers: list[dict]) -> list[str]:
     return rows
 
 
+def _event_block(name: str, layers: list[dict]) -> list[str]:
+    rows: list[str] = []
+    for index, layer in enumerate(layers):
+        body = _layer_rows(name, layer)
+        if not body:
+            continue
+        if index == 0:
+            rows += body
+        else:
+            rows.append(f"layer {index} {{")
+            rows += ["  " + row for row in body]
+            rows.append("}")
+    return rows
+
+
+def _meta_rows(chart: dict) -> list[str]:
+    meta = chart.get("META", {})
+    bpm_list = chart.get("BPMList") or [{"bpm": 120.0, "startTime": [0, 0, 1]}]
+    rows = [f"@bpm {_short(bpm_list[0]['bpm'])}"]
+    for point in bpm_list[1:]:
+        rows.append(f"@bpm {_short(point['bpm'])} @at {_beat_str(beat_value(point['startTime']))}")
+
+    pieces = ["@meta"]
+    for key in ("offset", "level", "name", "charter", "composer", "song",
+                "id", "difficulty", "background", "illustration"):
+        value = meta.get(key)
+        if value in (None, ""):
+            continue
+        if key == "difficulty":
+            if int(value):
+                pieces.append(f"difficulty {int(value)}")
+        elif isinstance(value, str):
+            pieces.append(f'{key} "{value}"')
+        else:
+            pieces.append(f"{key} {value}")
+    if len(pieces) > 1:
+        rows.append(" ".join(pieces))
+    return rows
+
+
 def to_phil(chart: dict) -> str:
     """把 RPE json 拆回文本。宏、注释、原始分组都还原不了，出来的是等价骨架。"""
     meta = chart.get("META", {})
@@ -783,19 +933,23 @@ def to_phil(chart: dict) -> str:
     names = _line_names(lines)
 
     rows = ["# 从 RPE json 反编译。宏和注释没了，编排意图也看不出，只是结构等价"]
-    head = f"@meta bpm {_short(chart['BPMList'][0]['bpm'])}"
-    for key in ("offset", "level", "name", "charter", "composer", "song"):
-        value = meta.get(key)
-        if value in (None, ""):
-            continue
-        head += f' {key} "{value}"' if isinstance(value, str) else f" {key} {value}"
-    rows += [head, ""]
+    rows += _meta_rows(chart)
+    rows.append("")
 
     for line_no, line in enumerate(lines):
-        decl = f"@line {names[line_no]} z {line.get('zOrder', 0)}"
+        decl = f"@line {names[line_no]} z={line.get('zOrder', 0)}"
         father = line.get("father", -1)
         if isinstance(father, int) and 0 <= father < len(names):
-            decl += f" father {names[father]}"
+            decl += f" father={names[father]}"
+        if int(line.get("Group", 0)):
+            decl += f" group={int(line['Group'])}"
+        if int(line.get("isCover", 1)) != 1:
+            decl += f" cover={int(line['isCover'])}"
+        anchor = line.get("anchor") or [0.5, 0.5]
+        if [round(float(v), 4) for v in anchor] != [0.5, 0.5]:
+            decl += f" anchor={_short(anchor[0])},{_short(anchor[1])}"
+        if line.get("rotateWithFather", True) is False:
+            decl += " rotate=0"
         rows.append(decl)
     rows.append("")
 
@@ -985,7 +1139,17 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
     for raw in flat:
         row = raw.strip()
         if row == "}":
-            raise PhiLError("多了一个 }")
+            if compiler.current_layer == 0:
+                raise PhiLError("多了一个 }")
+            compiler.current_layer = 0
+            continue
+        layer_match = LAYER_RE.match(row)
+        if layer_match:
+            number = int(layer_match.group(1))
+            if not 0 <= number < 5:
+                raise PhiLError(f"事件层编号要在 0~4，给了 {number}")
+            compiler.current_layer = number
+            continue
         head = HEAD_RE.match(row)
         if head:
             compiler.current_beat = parse_time(f"[{head.group(1)}:{head.group(2)}]", compiler.bar_beats)
@@ -995,6 +1159,25 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
             continue
         if row.startswith("@meta"):
             compiler.apply_meta(split_fields(row[len("@meta"):]))
+            continue
+        if row.startswith("@music"):
+            music = MUSIC_RE.match(row)
+            if not music:
+                raise PhiLError("@music 后面要跟音频文件名")
+            compiler.music_source = music.group(1).strip()
+            compiler.meta["song"] = Path(compiler.music_source).name
+            continue
+        if row.startswith("@bpm"):
+            parts = split_fields(row[len("@bpm"):])
+            if not parts:
+                raise PhiLError("@bpm 后面要跟数值")
+            at_beat = None
+            if len(parts) > 1:
+                at_match = BPM_AT_RE.match(" ".join(parts[1:]))
+                if not at_match:
+                    raise PhiLError("@bpm 的变速点要写成 @at [小节:拍]")
+                at_beat = parse_time(f"[{at_match.group(1)}:{at_match.group(2)}]", compiler.bar_beats)
+            compiler.add_bpm(float(parts[0]), at_beat)
             continue
         if row.startswith("@line"):
             compiler._declare_line(row[len("@line"):].split())
@@ -1012,7 +1195,104 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
         if row.startswith("she:"):
             raise PhiLError("函数定义会被先抽走，走到这里说明写法有问题")
         compiler.place_notes(row, compiler.current_beat)
-    return compiler.to_chart()
+    if compiler.current_layer:
+        raise PhiLError("事件层的 { 没有配对")
+    chart = compiler.to_chart()
+    if compiler.music_source:
+        music = Path(compiler.music_source)
+        if not music.is_absolute():
+            music = (base_dir or Path(".")) / music
+        chart["_music"] = str(music.resolve())
+    return chart
+
+
+def validate_chart(chart: dict) -> None:
+    """把 Phira / RPE 读谱时会崩的低级错误在这里拦住，别等导入才发现。"""
+    bpm_list = chart.get("BPMList") or []
+    if not bpm_list:
+        raise PhiLError("BPMList 是空的，至少要有一个 BPM")
+    if beat_value(bpm_list[0]["startTime"]) > 1e-9:
+        raise PhiLError("第一个 BPM 必须从 0 拍开始")
+    for idx, point in enumerate(bpm_list):
+        if point["bpm"] <= 0:
+            raise PhiLError(f"第 {idx} 个 BPM 不是正数")
+        if idx and beat_value(point["startTime"]) <= beat_value(bpm_list[idx - 1]["startTime"]):
+            raise PhiLError(f"第 {idx} 个 BPM 变化点没有比上一个晚")
+
+    lines = chart["judgeLineList"]
+    for order, line in enumerate(lines):
+        layers = line.get("eventLayers") or []
+        if not 1 <= len(layers) <= 5:
+            raise PhiLError(f"{line.get('Name', order)} 有 {len(layers)} 个事件层，要在 1~5 之间")
+        if not -1 <= line["father"] < len(lines):
+            raise PhiLError(f"{line['Name']} 的 father 指向了不存在的线 {line['father']}")
+        if line["father"] == order:
+            raise PhiLError(f"{line['Name']} 的 father 指向自己")
+        for layer in layers:
+            for events in layer.values():
+                for ev in events:
+                    if beat_value(ev["endTime"]) < beat_value(ev["startTime"]) - 1e-9:
+                        raise PhiLError(f"{line['Name']} 有一段事件结束得比开始还早")
+        for note in line["notes"]:
+            if note["type"] not in (1, 2, 3, 4):
+                raise PhiLError(f"{line['Name']} 里有类型 {note['type']} 的 note")
+            if beat_value(note["endTime"]) < beat_value(note["startTime"]) - 1e-9:
+                raise PhiLError(f"{line['Name']} 里有一个 note 结束得比开始还早")
+            if not 0 <= note["alpha"] <= 255:
+                raise PhiLError(f"{line['Name']} 里有一个 note 的 alpha 越界")
+
+
+def _slug(name: str) -> str:
+    keep = [ch if ch.isalnum() or ch in "-_" else "_" for ch in name.strip()]
+    cleaned = "".join(keep).strip("_")
+    return cleaned or "chart"
+
+
+def _yaml_quote(value: object) -> str:
+    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
+def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | None = None) -> Path:
+    """Phira 本地导入认的是带 info.yml 的压缩包，不是裸 json。"""
+    manifest = music_path or chart.pop("_music", None)
+    folder = out_root / _slug(chart["META"].get("name") or source.stem)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "chart.json").write_text(
+        json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    music_name = chart["META"].get("song") or "music.mp3"
+    if manifest and Path(manifest).is_file():
+        shutil.copy2(manifest, folder / music_name)
+    else:
+        print(f"没找到音频 {manifest or music_name}，打包里先缺着", file=sys.stderr)
+
+    cover = chart["META"].get("background")
+    if cover:
+        cover_path = source.parent / cover
+        if cover_path.is_file():
+            shutil.copy2(cover_path, folder / cover)
+
+    info = [
+        f"id: {_yaml_quote(chart['META'].get('id') or 'phil')}",
+        f"difficulty: {int(chart['META'].get('difficulty', 0))}",
+        f"level: {_yaml_quote(chart['META'].get('level') or 'IN 1.0')}",
+        f"charter: {_yaml_quote(chart['META'].get('charter') or 'phil')}",
+        f"illustrator: {_yaml_quote(chart['META'].get('illustration') or chart['META'].get('composer') or '')}",
+        "chart: chart.json",
+        f"illustration: {cover or 'background.png'}",
+        "lineLength: 6.0",
+        f"offset: {int(chart['META'].get('offset', 0)) / 1000.0:.3f}",
+        "aspectRatio: 16:9",
+        "tags: []",
+    ]
+    (folder / "info.yml").write_text("\n".join(info) + "\n", encoding="utf-8")
+
+    archive = out_root / f"{folder.name}.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for item in sorted(folder.iterdir()):
+            bundle.write(item, item.name)
+    return archive
 
 
 def write_preview_html(chart: dict, target: Path) -> None:
@@ -1027,10 +1307,6 @@ def write_preview_html(chart: dict, target: Path) -> None:
 
 
 def serve_preview(chart_path: Path, port: int = 8123) -> None:
-    import functools
-    import http.server
-    import socketserver
-
     root = Path(__file__).parent
     try:
         rel = chart_path.resolve().relative_to(root)
@@ -1045,6 +1321,123 @@ def serve_preview(chart_path: Path, port: int = 8123) -> None:
             httpd.serve_forever()
         except KeyboardInterrupt:
             print("\n服务停了")
+
+
+EDITOR_PORT = 8124
+EDGE_PATHS = (
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+)
+
+
+def _load_editor_source(source: Path) -> dict:
+    chart = compile_source(source.read_text(encoding="utf-8"), source.parent)
+    music = chart.pop("_music", None)
+    return {"source": source, "chart": chart, "music": music}
+
+
+def _store_editor_chart(state: dict, payload: dict) -> dict:
+    """前端改完的是 json，落盘前先反编译成文本，再编译一遍自证没写坏。"""
+    if not isinstance(payload, dict) or "judgeLineList" not in payload:
+        raise PhiLError("收到的不是谱面")
+    text = to_phil(payload)
+    rebuilt = compile_source(text, state["source"].parent)
+    validate_chart(rebuilt)
+    state["source"].write_text(text, encoding="utf-8")
+    state["chart"] = rebuilt
+    state["music"] = rebuilt.pop("_music", None)
+    return rebuilt
+
+
+def _launch_edge_app(url: str) -> None:
+    for candidate in EDGE_PATHS:
+        if Path(candidate).is_file():
+            subprocess.Popen([candidate, f"--app={url}", "--window-size=1500,900"])
+            return
+    print(f"没找到 Edge，自己拿浏览器开 {url}")
+
+
+class EditorHandler(http.server.BaseHTTPRequestHandler):
+    state: dict = {}
+
+    def do_GET(self) -> None:
+        route = self.path.split("?")[0]
+        if route == "/chart.json":
+            body = json.dumps(self.state["chart"], ensure_ascii=False).encode("utf-8")
+            self._reply(body, "application/json; charset=utf-8")
+        elif route == "/info":
+            info = {"file": self.state["source"].name, "path": str(self.state["source"])}
+            self._reply(json.dumps(info, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8")
+        elif route in ("/", "/index.html"):
+            page = Path(__file__).with_name("editor.html").read_bytes()
+            self._reply(page, "text/html; charset=utf-8")
+        else:
+            self.send_error(404)
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            if self.path.startswith("/save"):
+                chart = _store_editor_chart(self.state, payload)
+                message = {
+                    "ok": True,
+                    "chart": chart,
+                    "lines": len(chart["judgeLineList"]),
+                    "notes": sum(len(item["notes"]) for item in chart["judgeLineList"]),
+                }
+            elif self.path.startswith("/export"):
+                archive = phira_package(self.state["chart"], self.state["source"],
+                                        self.state["source"].parent / "out",
+                                        self.state.get("music"))
+                message = {"ok": True, "archive": str(archive)}
+            else:
+                self.send_error(404)
+                return
+        except (PhiLError, ValueError, OSError) as err:
+            message = {"ok": False, "error": str(err)}
+        body = json.dumps(message, ensure_ascii=False).encode("utf-8")
+        self._reply(body, "application/json; charset=utf-8")
+
+    def _reply(self, body: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("content-type", content_type)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt: str, *args) -> None:
+        sys.stderr.write("editor: " + (fmt % args) + "\n")
+
+
+def serve_editor(source: Path, port: int = EDITOR_PORT, open_window: bool = True) -> None:
+    EditorHandler.state = _load_editor_source(source)
+    socketserver.TCPServer.allow_reuse_address = True
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), EditorHandler)
+    url = f"http://127.0.0.1:{port}/"
+    print(f"编谱器：{url}  保存会写回 {source.name}（Ctrl+C 停）")
+    if open_window:
+        _launch_edge_app(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n编谱器停了")
+    finally:
+        server.server_close()
+
+
+def _run_editor(args) -> int:
+    source = Path(args.source)
+    if not source.is_file():
+        print(f"找不到 {source}", file=sys.stderr)
+        return 2
+    try:
+        serve_editor(source, args.port, not args.no_open)
+    except OSError as err:
+        print(f"端口 {args.port} 起不来：{err}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _run_decompile(args) -> int:
@@ -1100,6 +1493,8 @@ def main() -> int:
     build.add_argument("--preview", action="store_true", help="also write a self-contained preview html")
     build.add_argument("--serve", action="store_true", help="compile then serve, browser reloads on change")
     build.add_argument("--port", type=int, default=8123, help="port for --serve")
+    build.add_argument("--phira", action="store_true", help="pack a zip Phira can import")
+    build.add_argument("--phira-dir", help="where the package goes, default ./out")
 
     pec = sub.add_parser("pec", help="compile a .phil file to PEC text")
     pec.add_argument("source")
@@ -1118,11 +1513,18 @@ def main() -> int:
     cut.add_argument("--notes", action="store_true", help="also dump the notes in that range")
     cut.add_argument("-o", "--output")
 
+    edit = sub.add_parser("editor", help="open the visual editor for a .phil file")
+    edit.add_argument("source")
+    edit.add_argument("--port", type=int, default=EDITOR_PORT)
+    edit.add_argument("--no-open", action="store_true", help="start the server without popping a window")
+
     args = parser.parse_args()
     if args.command == "decompile":
         return _run_decompile(args)
     if args.command == "slice":
         return _run_slice(args)
+    if args.command == "editor":
+        return _run_editor(args)
 
     path = Path(args.source)
     if not path.is_file():
@@ -1136,6 +1538,11 @@ def main() -> int:
 
     notes = sum(len(line["notes"]) for line in chart["judgeLineList"])
     print(f"{path.name}: {len(chart['judgeLineList'])} 条线, {notes} 个 note")
+    try:
+        validate_chart(chart)
+    except PhiLError as err:
+        print(f"{path.name}: {err}", file=sys.stderr)
+        return 1
     if args.check:
         return 0
 
@@ -1150,9 +1557,15 @@ def main() -> int:
         print(f"-> {target}")
         return 0
 
+    music = chart.pop("_music", None)
     target = Path(args.output) if args.output else path.with_suffix(".json")
     target.write_text(json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"-> {target}")
+
+    if getattr(args, "phira", False):
+        out_root = Path(args.phira_dir) if args.phira_dir else path.parent / "out"
+        archive = phira_package(chart, path, out_root, music)
+        print(f"-> {archive}（丢进 Phira 本地导入）")
 
     if args.preview:
         write_preview_html(chart, target.with_suffix(".preview.html"))

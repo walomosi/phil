@@ -255,31 +255,62 @@ function chartDuration() {
   return maxBeat + 2;
 }
 
-function bpmOf() {
-  return (chart && chart.BPMList && chart.BPMList[0] && chart.BPMList[0].bpm) || 120;
+function bpmSegments() {
+  const points = ((chart && chart.BPMList) || []).map((point) => ({
+    at: beatValue(point.startTime),
+    bpm: Number(point.bpm) || 120,
+  }));
+  if (!points.length || points[0].at > 0) points.unshift({ at: 0, bpm: 120 });
+  return points.sort((a, b) => a.at - b.at);
+}
+
+function secondsAtBeat(beat) {
+  const points = bpmSegments();
+  let seconds = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    if (beat <= points[i].at) break;
+    const end = i + 1 < points.length ? points[i + 1].at : Infinity;
+    const span = Math.min(beat, end) - points[i].at;
+    if (span > 0) seconds += span * 60 / points[i].bpm;
+  }
+  return seconds;
+}
+
+function chartSeconds() {
+  return secondsAtBeat(chartEndBeat);
+}
+
+function bpmAt(beat) {
+  const points = bpmSegments();
+  let current = points[0].bpm;
+  for (const point of points) {
+    if (beat < point.at) break;
+    current = point.bpm;
+  }
+  return current;
 }
 
 function currentBeat() {
-  return seek.value * chartEndBeat;
+  return Number(seek.value) * chartEndBeat;
 }
 
 function tick(now) {
   if (!playing) return;
   const dt = (now - lastFrame) / 1000;
   lastFrame = now;
-  const total = chartEndBeat * 60 / bpmOf();
-  const next = Number(seek.value) * total + dt;
-  seek.value = String(total ? Math.min(next / total, 1) : 0);
+  const beat = currentBeat();
+  const next = beat + dt * bpmAt(beat) / 60;
+  seek.value = String(chartEndBeat ? Math.min(next / chartEndBeat, 1) : 0);
   paint();
   if (Number(seek.value) < 1) requestAnimationFrame(tick);
   else { playing = false; document.getElementById('play').textContent = '播放'; }
 }
 
 function paint() {
-  const beat = currentBeat();
-  const total = chartEndBeat * 60 / bpmOf();
-  render(beat, Number(seek.value) * total);
-  timeLabel.textContent = `${(Number(seek.value) * total).toFixed(2)} / ${total.toFixed(2)}`;
+  const total = chartSeconds();
+  const seconds = secondsAtBeat(currentBeat());
+  render(currentBeat(), seconds);
+  timeLabel.textContent = `${seconds.toFixed(2)} / ${total.toFixed(2)}`;
 }
 
 function loadChart(data, name, startBeat = 0) {

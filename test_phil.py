@@ -1,9 +1,10 @@
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
-from phil import (PhiLError, compile_source, easing_value, slice_function, to_pec, to_phil,
-                  write_preview_html)
+from phil import (PhiLError, compile_source, easing_value, phira_package, slice_function,
+                  to_pec, to_phil, validate_chart, write_preview_html)
 
 BASE = """
 @meta bpm 174 level 15 name "t"
@@ -285,6 +286,131 @@ class EasingTest(unittest.TestCase):
         for kind in range(1, 30):
             self.assertEqual(easing_value(kind, 0.0), 0.0)
             self.assertEqual(easing_value(kind, 1.0), 1.0)
+
+
+class BpmTest(unittest.TestCase):
+    SOURCE = """
+@bpm 120
+@bpm 240 @at [1:0]
+@line L0 z=0
+[0:0]
+Q0.5
+[8:0]
+Q0.5
+"""
+
+    def test_bpm_list_has_two_points(self):
+        chart = compile_source(self.SOURCE)
+        self.assertEqual(len(chart["BPMList"]), 2)
+        self.assertEqual(chart["BPMList"][1]["startTime"], [4, 0, 1])
+
+    def test_chart_time_integrates_both_sections(self):
+        chart = compile_source(self.SOURCE)
+        # 前 4 拍 @120 = 2 秒，其余 28 拍 @240 = 7 秒
+        self.assertAlmostEqual(chart["chartTime"], 9.0, places=3)
+
+
+class LayerTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 120
+@line L0 z=0
+@L0.mx [0:0] 0.5 lin 0
+layer 1 {
+  @L0.mx [0:0] 0.6 lin 4
+}
+"""
+
+    def test_second_layer_is_separate(self):
+        chart = compile_source(self.SOURCE)
+        layers = chart["judgeLineList"][0]["eventLayers"]
+        self.assertEqual(len(layers), 2)
+        self.assertEqual(len(layers[1]["moveXEvents"]), 3)
+
+    def test_unclosed_layer_is_rejected(self):
+        source = "@meta bpm 120\n@line L0 z=0\nlayer 2 {\n@L0.mx [0:0] 0.5 lin 0\n"
+        with self.assertRaises(PhiLError):
+            compile_source(source)
+
+
+class LineAndNoteAttrTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 120
+@line L0 z=3 group=1 cover=0 anchor=0.2,0.8 rotate=0
+@use L0
+[0:0]
+Q0.5 s1.5 f2 y40 t255,80,80
+"""
+
+    def test_line_options_land_in_json(self):
+        line = compile_source(self.SOURCE)["judgeLineList"][0]
+        self.assertEqual(line["zOrder"], 3)
+        self.assertEqual(line["Group"], 1)
+        self.assertEqual(line["isCover"], 0)
+        self.assertEqual(line["anchor"], [0.2, 0.8])
+        self.assertFalse(line["rotateWithFather"])
+
+    def test_note_extras(self):
+        note = compile_source(self.SOURCE)["judgeLineList"][0]["notes"][0]
+        self.assertEqual(note["size"], 1.5)
+        self.assertEqual(note["speed"], 2.0)
+        self.assertEqual(note["yOffset"], 40.0)
+        self.assertEqual(note["tint"], [255, 80, 80])
+
+    def test_bad_tint_is_rejected(self):
+        with self.assertRaises(PhiLError):
+            compile_source("@meta bpm 120\n@line L0 z=0\n[0:0]\nQ0.5 t300,20,20\n")
+
+
+class PhiraPackageTest(unittest.TestCase):
+    SOURCE = """
+@music song.mp3
+@meta bpm 120 name "pack test" charter "me" level "IN 12.0" difficulty 12
+@line L0 z=0
+[0:0]
+Q0.5
+"""
+
+    def test_zip_contains_manifest_and_audio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "song.mp3").write_bytes(b"ID3fake")
+            (root / "chart.phil").write_text(self.SOURCE, encoding="utf-8")
+            chart = compile_source(self.SOURCE, root)
+            after = phira_package(chart, root / "chart.phil", root, chart.get("_music"))
+            self.assertTrue(after.is_file())
+            with zipfile.ZipFile(after) as bundle:
+                names = set(bundle.namelist())
+            self.assertIn("chart.json", names)
+            self.assertIn("info.yml", names)
+            self.assertIn("song.mp3", names)
+
+
+class ValidateTest(unittest.TestCase):
+    def test_father_cycle_is_caught(self):
+        chart = compile_source("@meta bpm 120\n@line L0 z=0 father=L0\n")
+        with self.assertRaises(PhiLError):
+            validate_chart(chart)
+
+    def test_father_points_nowhere(self):
+        chart = compile_source("@meta bpm 120\n@line L0 z=0 father=9\n")
+        with self.assertRaises(PhiLError):
+            validate_chart(chart)
+
+
+class DecompileExtrasTest(unittest.TestCase):
+    def test_bpm_points_survive_roundtrip(self):
+        chart = compile_source(BpmTest.SOURCE)
+        text = to_phil(chart)
+        self.assertIn("@bpm 240 @at [1:0]", text)
+        rebuilt = compile_source(text)
+        self.assertEqual(len(rebuilt["BPMList"]), 2)
+
+    def test_layers_survive_roundtrip(self):
+        chart = compile_source(LayerTest.SOURCE)
+        text = to_phil(chart)
+        self.assertIn("layer 1 {", text)
+        rebuilt = compile_source(text)
+        self.assertEqual(len(rebuilt["judgeLineList"][0]["eventLayers"]), 2)
 
 
 if __name__ == "__main__":
