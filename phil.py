@@ -574,6 +574,16 @@ def _pec_note_rows(line_index: int, notes: list[dict]) -> list[str]:
     return rows
 
 
+def _pins_zero(events: list[dict], value: float) -> bool:
+    """0 拍上已经有同值的瞬时事件，锚点再写一遍就是重复行。"""
+    for ev in events:
+        if abs(beat_value(ev["startTime"])) > 1e-9:
+            continue
+        if abs(ev["start"] - ev["end"]) < 1e-6 and abs(ev["end"] - value) < 1e-6:
+            return True
+    return False
+
+
 def _pec_anchor_rows(line_index: int, layer: dict) -> list[str]:
     """PEC 没有默认值，不先钉一条 0 拍锚点，线会从原点飞进来。"""
     x_events = layer.get("moveXEvents", [])
@@ -586,12 +596,15 @@ def _pec_anchor_rows(line_index: int, layer: dict) -> list[str]:
     angle = -_event_value(rot_events, 0.0) if rot_events else 0.0
     alpha = _event_value(alpha_events, 0.0) if alpha_events else 255.0
     speed = PEC_SPEED_BASE * _event_value(speed_events, 0.0) if speed_events else PEC_SPEED_BASE
-    return [
+    rows = [
         f"cp {line_index} 0.000 {_num(x)} {_num(y)}",
         f"cd {line_index} 0.000 {_num(angle)}",
-        f"ca {line_index} 0.000 {_num(alpha)}",
-        f"cv {line_index} 0.000 {_num(speed)}",
     ]
+    if not _pins_zero(alpha_events, alpha):
+        rows.append(f"ca {line_index} 0.000 {_num(alpha)}")
+    if not _pins_zero(speed_events, _event_value(speed_events, 0.0) if speed_events else 1.0):
+        rows.append(f"cv {line_index} 0.000 {_num(speed)}")
+    return rows
 
 
 def to_pec(chart: dict) -> str:
