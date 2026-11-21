@@ -23,6 +23,7 @@ import sys
 import threading
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 NOTE_TYPES = {"Q": 1, "W": 4, "E": 3, "R": 2}
 
@@ -1847,6 +1848,7 @@ def serve_preview(chart_path: Path, port: int = 8123) -> None:
 
 
 EDITOR_PORT = 8124
+PLAYER_PORT = 8125
 EDGE_PATHS = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -1994,6 +1996,55 @@ def _run_editor(argument_words) -> int:
     return 0
 
 
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, fmt: str, *argument_words) -> None:
+        sys.stderr.write("player: " + (fmt % argument_words) + "\n")
+
+
+def serve_player(chart: Path, port: int = PLAYER_PORT, open_window: bool = True) -> None:
+    root = Path(__file__).resolve().parent
+    url = f"http://127.0.0.1:{port}/player.html?chart={quote(chart.resolve().relative_to(root).as_posix())}"
+    handler = functools.partial(_QuietHandler, directory=str(root))
+    socketserver.TCPServer.allow_reuse_address = True
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    print(f"播放器：{url}（Ctrl+C 停）")
+    if open_window:
+        _launch_edge_app(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n播放器停了")
+    finally:
+        server.server_close()
+
+
+def _run_player(argument_words) -> int:
+    chart = Path(argument_words.chart)
+    if chart.suffix.lower() == ".phil":
+        if not chart.is_file():
+            print(f"找不到 {chart}", file=sys.stderr)
+            return 2
+        try:
+            data = compile_source(chart.read_text(encoding="utf-8"), chart.parent)
+            validate_chart(data)
+        except PhiLError as err:
+            print(f"{chart.name}: {err}", file=sys.stderr)
+            return 1
+        data.pop("_music", None)
+        chart = chart.with_suffix(".json")
+        chart.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"-> {chart}")
+    if not chart.is_file():
+        print(f"找不到 {chart}，先跑 build 再播", file=sys.stderr)
+        return 2
+    try:
+        serve_player(chart, argument_words.port, not argument_words.no_open)
+    except OSError as err:
+        print(f"端口 {argument_words.port} 起不来：{err}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _run_decompile(argument_words) -> int:
     chart_path = Path(argument_words.chart)
     if not chart_path.is_file():
@@ -2072,6 +2123,11 @@ def main() -> int:
     edit.add_argument("--port", type=int, default=EDITOR_PORT)
     edit.add_argument("--no-open", action="store_true", help="start the server without popping a window")
 
+    show = sub.add_parser("player", help="play a compiled json (or .phil) in the Phigros-style player")
+    show.add_argument("chart")
+    show.add_argument("--port", type=int, default=PLAYER_PORT)
+    show.add_argument("--no-open", action="store_true", help="start the server without popping a window")
+
     argument_words = parser.parse_args()
     if argument_words.command == "decompile":
         return _run_decompile(argument_words)
@@ -2079,6 +2135,8 @@ def main() -> int:
         return _run_slice(argument_words)
     if argument_words.command == "editor":
         return _run_editor(argument_words)
+    if argument_words.command == "player":
+        return _run_player(argument_words)
 
     path = Path(argument_words.source)
     if not path.is_file():

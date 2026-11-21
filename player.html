@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Phil 播放器</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; overflow: hidden;
+    background: #06080c; color: #e8ecf3;
+    font: 13px/1.4 "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column;
+  }
+  .stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; position: relative; overflow: hidden; }
+  canvas { max-width: 100%; max-height: 100%; aspect-ratio: 3 / 2; background: #000; }
+  .bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; border-top: 1px solid #1a202c; background: #0a0d13;
+  }
+  button {
+    background: #1a212e; color: #dfe7f4; border: 1px solid #2a3446;
+    border-radius: 6px; padding: 7px 13px; font: inherit; cursor: pointer;
+  }
+  button:hover { background: #232d3e; }
+  button:disabled { opacity: .45; cursor: default; }
+  #seek { flex: 1; accent-color: #5aa9ff; min-width: 120px; }
+  .time { font-variant-numeric: tabular-nums; color: #9fb0c8; min-width: 96px; text-align: right; }
+  .gate {
+    position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: rgba(4, 6, 10, .9); text-align: center;
+  }
+  .gate h1 { font-size: 22px; font-weight: 600; margin: 0; }
+  .gate p { margin: 0; color: #93a1b7; max-width: 520px; }
+  .gate .err { color: #ff8a8a; white-space: pre-wrap; }
+  .gate.hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="stage" width="1350" height="900"></canvas>
+</div>
+
+<div class="bar">
+  <button id="toggle" disabled>播放</button>
+  <button id="restart" disabled>重播</button>
+  <button id="rate" disabled>1×</button>
+  <input id="seek" type="range" min="0" max="1000" value="0" disabled>
+  <span class="time" id="time">0.00 / 0.00</span>
+  <button id="full" disabled>全屏</button>
+</div>
+
+<div class="gate" id="gate">
+  <h1 id="gateTitle">Phil 播放器</h1>
+  <p id="gateHint">点一下开始，谱面会自动往下跑。</p>
+  <p class="err" id="gateErr"></p>
+  <button id="start" disabled>开始</button>
+</div>
+
+<script src="./player.bundle.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const chartUrl = params.get('chart') || 'examples/message骨架.json';
+const stage = document.getElementById('stage');
+const gate = document.getElementById('gate');
+const gateTitle = document.getElementById('gateTitle');
+const gateHint = document.getElementById('gateHint');
+const gateErr = document.getElementById('gateErr');
+const startBtn = document.getElementById('start');
+const toggleBtn = document.getElementById('toggle');
+const restartBtn = document.getElementById('restart');
+const rateBtn = document.getElementById('rate');
+const seek = document.getElementById('seek');
+const timeLabel = document.getElementById('time');
+const fullBtn = document.getElementById('full');
+
+let api = null;
+let rate = 1;
+let dragging = false;
+
+function fail(message) {
+  gate.classList.remove('hidden');
+  gateTitle.textContent = '打不开谱面';
+  gateHint.textContent = chartUrl;
+  gateErr.textContent = String(message && message.message || message);
+}
+
+function fmt(seconds) {
+  const s = Math.max(0, seconds || 0);
+  return `${s.toFixed(2)} / `;
+}
+
+async function boot() {
+  try {
+    api = await window.PhiLPlayer.mount({ canvas: stage, chartUrl });
+    window.__api = api;
+    startBtn.disabled = false;
+    toggleBtn.disabled = false;
+    restartBtn.disabled = false;
+    rateBtn.disabled = false;
+    seek.disabled = false;
+    fullBtn.disabled = false;
+    timeLabel.textContent = fmt(api.getState().time) + api.getState().duration.toFixed(2);
+    const jump = Number(params.get('beat'));
+    if (Number.isFinite(jump) && jump > 0) api.seekSeconds(jump);
+    const forceGate = params.get('gate') === '1';
+    if (!forceGate) {
+      try {
+        await api.play();
+        gate.classList.add('hidden');
+        toggleBtn.textContent = '暂停';
+      } catch (error) {
+        gateHint.textContent = '浏览器拦了自动播放，点一下就好。';
+      }
+    }
+    window.__ready = true;
+  } catch (error) {
+    fail(error);
+  }
+}
+
+startBtn.onclick = async () => {
+  try {
+    gate.classList.add('hidden');
+    await api.play();
+    toggleBtn.textContent = '暂停';
+  } catch (error) {
+    gate.classList.remove('hidden');
+    gateErr.textContent = String(error && error.message || error);
+  }
+};
+
+toggleBtn.onclick = () => {
+  const state = api.getState();
+  if (state.playing) {
+    api.pause();
+    toggleBtn.textContent = '播放';
+  } else {
+    api.play();
+    toggleBtn.textContent = '暂停';
+  }
+};
+
+restartBtn.onclick = async () => {
+  api.restart();
+  await api.play();
+  toggleBtn.textContent = '暂停';
+};
+
+rateBtn.onclick = () => {
+  rate = rate === 1 ? 1.5 : rate === 1.5 ? 2 : rate === 2 ? 0.5 : 1;
+  api.setRate(rate);
+  rateBtn.textContent = `${rate}×`;
+};
+
+seek.oninput = () => {
+  if (!api) return;
+  dragging = true;
+  const seconds = Number(seek.value) / 1000 * api.getState().duration;
+  api.seekSeconds(seconds);
+  timeLabel.textContent = fmt(seconds) + api.getState().duration.toFixed(2);
+};
+seek.onchange = () => { dragging = false; };
+
+fullBtn.onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.body.requestFullscreen();
+};
+
+setInterval(() => {
+  if (!api || dragging) return;
+  const state = api.getState();
+  const percent = state.duration ? state.time / state.duration * 1000 : 0;
+  seek.value = String(Math.max(0, Math.min(1000, percent)));
+  timeLabel.textContent = fmt(state.time) + state.duration.toFixed(2);
+  toggleBtn.textContent = state.playing ? '暂停' : '播放';
+}, 120);
+
+boot();
+</script>
+</body>
+</html>

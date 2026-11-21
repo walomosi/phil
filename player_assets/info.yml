@@ -1,0 +1,8 @@
+name: "Phil 占位贴图"
+description: "来自 Kipphi 奇谱发生器官方纹理（Zes-M-Young，CC BY-NC-SA 4.0），仅作本地预览，不用于商业用途。"
+author: Zes-M-Young
+hitFx: [5, 5]
+hitFxDuration: 0.3
+holdAtlas: [4, 4]
+holdAtlasMH: [4, 4]
+useAudio: wav
