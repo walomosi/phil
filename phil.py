@@ -757,7 +757,10 @@ class PhiLCompiler:
         for name in self.line_order:
             line = self.lines[name]
             event_layers = []
-            for layer_no in sorted(line["layers"]):
+            # RPE 的 eventLayers 是按索引取层的，中间空层不能省，否则 layer 2 会滑到 layer 1
+            top_layer = max(line["layers"]) if line["layers"] else 0
+            for layer_no in range(top_layer + 1):
+                stored = line["layers"].get(layer_no)
                 payload = {}
                 for key, field in (
                     ("mx", "moveXEvents"),
@@ -766,7 +769,7 @@ class PhiLCompiler:
                     ("al", "alphaEvents"),
                     ("sp", "speedEvents"),
                 ):
-                    chain = line["layers"][layer_no]["events"].get(key) or []
+                    chain = (stored["events"].get(key) or []) if stored else []
                     payload[field] = self._finish_chain(chain) if chain else []
                     for ev in chain:
                         last_beat = max(last_beat, beat_value(ev["endTime"]))

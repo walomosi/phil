@@ -326,6 +326,20 @@ layer 1 {
         self.assertEqual(len(layers), 2)
         self.assertEqual(len(layers[1]["moveXEvents"]), 3)
 
+    def test_empty_layers_stay_in_place(self):
+        source = """
+@meta bpm 120
+@line L0 z=0
+layer 3 {
+  @L0.al [0:0] 200 lin 0
+}
+"""
+        layers = compile_source(source)["judgeLineList"][0]["eventLayers"]
+        self.assertEqual(len(layers), 4)
+        self.assertTrue(layers[3]["alphaEvents"])
+        for index in range(3):
+            self.assertFalse(layers[index]["alphaEvents"])
+
     def test_unclosed_layer_is_rejected(self):
         source = "@meta bpm 120\n@line L0 z=0\nlayer 2 {\n@L0.mx [0:0] 0.5 lin 0\n"
         with self.assertRaises(PhiLError):
