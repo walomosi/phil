@@ -276,7 +276,7 @@ she:(sweep l d) {          # 从左边扫到右边
 
 `phil build x.phil` 默认写 `x.json`，`-o` 指定路径，`--check` 只校验不落盘。
 
-产物结构是 RPE 的 `judgeLineList` 那份，`META.RPEVersion` 写 160。RPE 打开后如果判定线全是透明的，先看是不是漏了 `al` 锚点。
+产物结构是 RPE 的 `judgeLineList` 那份，`META.RPEVersion` 写 160。RPE 打开后如果判定线全是透明的，先看是不是漏了 `al` 锚点。每条判定线固定补 `isGif: false` 和 `bpmfactor: 1.0`，省得 RPE 1.6 读不到这两个键时按别的默认值走。
 
 `phil pec x.phil` 另出 `x.pec`，字段按 Phira 文档里的 PE 格式：
 
