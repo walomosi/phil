@@ -78,6 +78,34 @@ python -m http.server 8123
 
 保存走的是反编译，注释和函数名会没；宏已经展开，改回来是具体语句。
 
+## 播放器
+
+`python phil.py player examples/message骨架.json` 起一个本地页面，读 RPE 的 json 直接按游戏的样子跑：note 下落、判定线移动旋转、连击和分数累加、命中光圈。传 `.phil` 会先编译再播。
+
+```
+python phil.py player examples/demo.json              # 自动开浏览器
+python phil.py player x.phil --port 8125 --no-open    # 只起服务
+# http://127.0.0.1:8125/player.html?chart=examples/demo.json&beat=60
+```
+
+- 打开即自动播放（音轨全程静音，绕开浏览器的自动播放限制）；`?gate=1` 换成点一下才开始
+- 底栏：播放/暂停、重播、倍速（1× / 1.5× / 2× / 0.5×）、进度条、时间、全屏
+- `?beat=<秒>` 直接从该秒开始，调试密集段方便
+- 谱面不是 Phira 的打包格式，不需要装客户端；数据只走 `chart.json`
+
+渲染层用的是 [kipphi-player](https://github.com/Team-Zincs/kipphi)（MIT），原生吃 RPE 的 `judgeLineList`。`player_assets/` 里是它自带的占位贴图和提示音，`click/hold/flick/drag` 那套图来自 Kipphi 官方纹理（Zes-M-Young，CC BY-NC-SA 4.0），只作本地预览，不是 Phigros 官方皮肤。打击光圈是运行时另画的，替掉了原包里带水印的那张。
+
+改渲染逻辑要重新打包：
+
+```
+cd player_src
+npm install
+npm run build      # esbuild 打 entry.ts，再跑 patch.mjs 改字面量
+```
+
+`patch.mjs` 只做两处替换：判定线默认色改成中性白、连击标题 `KIPPHI` 改成 `COMBO`。`shot.mjs` / `probe.mjs` / `fps.mjs` 是开发时用 playwright-core 驱动本机 Edge 截图、验控制、测帧率的脚本，跑播放器不需要它们。
+
+实测（本机 Edge，1500×1000）：777 note 的骨架谱密集段 47~54 fps；播放、暂停、重播、拖进度、切倍速都验过。真 Phira 客户端的表现仍未实测。
 
 ## 输出什么
 
@@ -126,6 +154,10 @@ SPEC.md        语法规范
 CHEATSHEET.md  一页纸速查：编码流程、坐标、时间、批量生成、判定线移动模板
 preview.html   谱面预览器，零依赖
 editor.html    编谱器前端，零依赖（后端在 phil.py 里）
+player.html    播放器页面（Phira 风格预览，控制条在底部）
+player.bundle.js  播放器打包产物，esbuild 出，离线可用
+player_src/    播放器源码（entry.ts）和打包脚本，node_modules 不入库
+player_assets/ 播放器占位贴图、提示音、info.yml
 编谱器.cmd     双击起编谱器
 build.cmd      检查 + 测试 + 编译示例
 examples/      demo.phil（语法全览）、fun.phil（28 拍小谱）、message骨架.phil（777 note / 20 线压测谱）、各自的 json 和 pec
