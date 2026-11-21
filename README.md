@@ -20,7 +20,7 @@ R0.2+2
 
 四个键位就是 RPE 的四类 note：`Q` 蓝（Tap）、`W` 黄（Drag）、`E` 红（Flick）、`R` 长条（Hold）。位置写在字母后面，0~1 归一化。
 
-完整语法见 [SPEC.md](SPEC.md)。
+完整语法见 [SPEC.md](SPEC.md)，一页纸的规则、坐标换算和常用动作模板在 [CHEATSHEET.md](CHEATSHEET.md)。
 
 ## 用法
 
@@ -90,7 +90,8 @@ json 过了 23 个单元测试（字段齐、时间链连续、坐标换算、no
 phil.py        编译器，单文件
 test_phil.py   单元测试
 SPEC.md        语法规范
+CHEATSHEET.md  一页纸速查：编码流程、坐标、时间、判定线移动模板
 preview.html   谱面预览器，零依赖
 build.cmd      检查 + 测试 + 编译示例
-examples/      demo.phil（语法全览）、fun.phil（24 拍小谱）、各自的 json 和 pec
+examples/      demo.phil（语法全览）、fun.phil（28 拍小谱）、各自的 json 和 pec
 ```
