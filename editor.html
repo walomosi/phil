@@ -12,9 +12,10 @@
   header button.on { background: #2d4a63; border-color: #3f6b8e; }
   header .ghost { background: transparent; }
   header label { color: #8fa3b8; }
-  main { display: flex; height: calc(100vh - 92px); }
-  #stage { flex: 1; width: 100%; height: 100%; display: block; background: #0b0e12; cursor: crosshair; }
-  aside { width: 312px; border-left: 1px solid #232b35; padding: 8px 10px; overflow: auto; background: #11161d; }
+  main { display: flex; height: calc(100vh - 92px); align-items: stretch; }
+  .stageWrap { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; background: #080b0f; overflow: hidden; }
+  #stage { max-width: 100%; max-height: 100%; width: auto; height: auto; display: block; background: #0b0e12; cursor: crosshair; }
+  aside { flex: 0 0 340px; width: 340px; border-left: 1px solid #232b35; padding: 8px 10px; overflow: auto; background: #11161d; }
   aside h3 { font-size: 12px; color: #8fa3b8; margin: 10px 0 5px; font-weight: 600; display: flex; justify-content: space-between; }
   aside h3 button { font-size: 11px; padding: 1px 6px; }
   .row { padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -24,6 +25,19 @@
   footer input[type=range] { flex: 1; }
   #status { color: #8fa3b8; min-width: 240px; }
   select { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 6px; padding: 3px 5px; }
+  .panel { display: grid; grid-template-columns: 26px 1fr; gap: 4px 6px; align-items: center; margin: 4px 0 8px; }
+  .panel.hidden { display: none; }
+  .panel input[type=number], .panel select { width: 100%; box-sizing: border-box; background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 4px; padding: 2px 4px; }
+  .panel .wide { grid-column: 1 / -1; }
+  .panel button { padding: 2px 8px; }
+  .hint { color: #6e8298; font-size: 12px; }
+  .scrolly { max-height: 200px; overflow: auto; }
+  .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 6px; }
+  .actions button { background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 5px; padding: 3px 4px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+  .actions button:hover { background: #2a3542; }
+  .evRow { display: flex; width: 100%; box-sizing: border-box; gap: 6px; align-items: center; }
+  .evRow span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9fb2c6; font-size: 12px; }
+  .evRow input { flex: 0 0 64px; width: 64px; box-sizing: border-box; background: #212a34; color: #dfe6ee; border: 1px solid #303b48; border-radius: 4px; padding: 1px 4px; }
 </style>
 </head>
 <body>
@@ -53,19 +67,47 @@
   <button id="save">保存</button>
   <button id="export" class="ghost">导出 Phira</button>
   <button id="undo" class="ghost">撤销</button>
+  <button id="redo" class="ghost">重做</button>
   <span id="status">载入中…</span>
 </header>
 <main>
-  <canvas id="stage" width="1350" height="900"></canvas>
+  <div class="stageWrap">
+    <canvas id="stage" width="1350" height="900"></canvas>
+  </div>
   <aside>
     <h3>判定线</h3>
-    <div id="lines"></div>
+    <div id="lines" class="scrolly"></div>
+    <h3>选区</h3>
+    <div class="actions">
+      <button id="mirror" class="ghost">镜像</button>
+      <button id="alignX" class="ghost">对齐 X</button>
+      <button id="alignBeat" class="ghost">吸附拍</button>
+    </div>
+    <div id="pick">没选中东西</div>
+    <div id="notePanel" class="panel hidden">
+      <span>类型</span>
+      <select id="npType">
+        <option value="1">Tap</option>
+        <option value="4">Drag</option>
+        <option value="3">Flick</option>
+        <option value="2">Hold</option>
+      </select>
+      <span>x</span><input id="npX" type="number" step="1">
+      <span>y</span><input id="npY" type="number" step="5">
+      <span>v</span><input id="npV" type="number" step="1">
+      <span>a</span><input id="npA" type="number" step="5" min="0" max="255">
+      <span>s</span><input id="npS" type="number" step="0.05">
+      <span>f</span><input id="npF" type="number" step="0.05">
+      <span>长</span><input id="npHold" type="number" step="0.25" min="0">
+      <span>t</span><input id="npTint" type="text" placeholder="255,80,80">
+      <label class="wide"><input id="npFake" type="checkbox"> 假音</label>
+      <span></span><button id="npApply">应用</button>
+    </div>
     <h3>BPM <button id="addBpm" class="ghost">+ 变速</button></h3>
     <div id="bpms"></div>
     <h3>当前线事件 <span id="layerTag"></span></h3>
-    <div id="events"></div>
-    <h3>选区 <button id="mirror" class="ghost">镜像</button></h3>
-    <div id="pick">没选中东西</div>
+    <div id="events" class="scrolly"></div>
+    <div class="hint" id="hoverHint"></div>
   </aside>
 </main>
 <footer>
@@ -92,13 +134,14 @@ let playing = false;
 let lastTick = 0;
 let clipboard = null;
 let undoStack = [];
+let redoStack = [];
 
 const beatValue = (arr) => arr[0] + arr[1] / (arr[2] || 1);
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const clamp = (candidate, low, high) => Math.min(high, Math.max(low, candidate));
 
-function timeArray(value) {
-  const whole = Math.floor(value);
-  const num = Math.round((value - whole) * 128);
+function timeArray(beat_count) {
+  const whole = Math.floor(beat_count);
+  const num = Math.round((beat_count - whole) * 128);
   if (num >= 128) return [whole + 1, 0, 1];
   return num ? [whole, num, 128] : [whole, 0, 1];
 }
@@ -107,10 +150,10 @@ function gridStep() {
   return Number(document.getElementById('snap').value) || 0;
 }
 
-function snapBeat(value) {
+function snapBeat(beat_count) {
   const step = gridStep();
-  if (!step) return Math.max(0, value);
-  return Math.max(0, Math.round(value / step) * step);
+  if (!step) return Math.max(0, beat_count);
+  return Math.max(0, Math.round(beat_count / step) * step);
 }
 
 function chartTail() {
@@ -164,16 +207,16 @@ function beatAtSeconds(seconds) {
 }
 
 function eventValue(events, at) {
-  let value = 0;
+  let current_value = 0;
   for (const ev of events || []) {
     const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
     if (t0 <= at + 1e-9 && at <= t1 + 1e-9) {
-      if (t1 - t0 < 1e-9) { value = ev.end; continue; }
+      if (t1 - t0 < 1e-9) { current_value = ev.end; continue; }
       const ratio = (at - t0) / (t1 - t0);
-      value = ev.start + (ev.end - ev.start) * ratio;
+      current_value = ev.start + (ev.end - ev.start) * ratio;
     } else if (t0 > at) break;
   }
-  return value;
+  return current_value;
 }
 
 function lineState(index, at) {
@@ -225,8 +268,10 @@ function drawLine(index) {
 
   ctx.fillStyle = 'rgba(143,163,184,0.85)';
   ctx.font = '12px "Segoe UI"';
-  const label = chart.judgeLineList[index].Name || `L${index}`;
-  ctx.fillText(label, state.x + 8, state.y - 8);
+  if (index === linePick) {
+    ctx.fillStyle = 'rgba(160,215,255,0.95)';
+    ctx.fillText(chart.judgeLineList[index].Name || `L${index}`, state.x + 8, state.y - 8);
+  }
 }
 
 function notePos(lineIndex, note) {
@@ -241,7 +286,13 @@ function notePos(lineIndex, note) {
 }
 
 function isSelected(lineIndex, index) {
-  return selected.some((item) => item.line === lineIndex && item.index === index);
+  return selected.some((entry) => entry.line === lineIndex && entry.index === index);
+}
+
+function holdTail(lineIndex, note) {
+  const pos = notePos(lineIndex, note);
+  const span = beatValue(note.endTime) - beatValue(note.startTime);
+  return { x: pos.x, y: pos.y - span * 90 };
 }
 
 function drawNotes(lineIndex) {
@@ -334,33 +385,144 @@ function refreshPanels() {
   const layerNo = Number(document.getElementById('layer').value);
   const layer = (line.eventLayers && line.eventLayers[layerNo]) || {};
   Object.keys(labels).forEach((field) => {
-    (layer[field] || []).forEach((ev, index) => {
+    (layer[field] || []).forEach((ev) => {
       const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
       if (t1 >= 9000 || t0 <= -9000) return;
       if (Math.abs(ev.end - ev.start) < 1e-9) return;
       const row = document.createElement('div');
-      row.className = 'row';
-      row.textContent = `${labels[field]} ${t0.toFixed(2)}→${t1.toFixed(2)}  ${ev.start} ⇒ ${ev.end}`;
-      row.onclick = () => {
-        selected = [];
-        statusLabel.textContent = `${labels[field]} 第 ${index} 段：拖画布改终点值`;
-        render();
+      row.className = 'row evRow';
+      const label = document.createElement('span');
+      label.textContent = `${labels[field]} ${t0.toFixed(1)}→${t1.toFixed(1)}`;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = '0.001';
+      input.value = ev.end;
+      input.onchange = () => {
+        const target = Number(input.value);
+        if (!Number.isFinite(target)) return;
+        snapshot();
+        ev.end = target;
+        markDirty();
+        statusLabel.textContent = `${labels[field]} 终点改成 ${target}`;
       };
+      row.append(label, input);
+      row.title = '改输入框里的终点值，回车生效';
       eventsBox.appendChild(row);
     });
   });
 
-  const pick = document.getElementById('pick');
-  if (selected.length) {
-    pick.textContent = `选中 ${selected.length} 个 note，Del 删，Ctrl+C/V 复制粘贴`;
-  } else {
-    pick.textContent = 'Shift+左键放 note，空拖框选，拖 note 改 x';
-  }
+  refreshPick();
 }
+
+function selectedNote() {
+  if (selected.length !== 1) return null;
+  const entry = selected[0];
+  const line = chart.judgeLineList[entry.line];
+  if (!line) return null;
+  return line.notes[entry.index] || null;
+}
+
+function refreshPick() {
+  const pick = document.getElementById('pick');
+  const panel = document.getElementById('notePanel');
+  const note = selectedNote();
+  if (!note) {
+    panel.classList.add('hidden');
+    pick.textContent = selected.length
+      ? `选中 ${selected.length} 个 note，Del 删，Ctrl+C/V 复制粘贴`
+      : 'Shift+左键放 note，空拖框选，拖 note 改 x';
+    return;
+  }
+  panel.classList.remove('hidden');
+  const duration = beatValue(note.endTime) - beatValue(note.startTime);
+  document.getElementById('npType').value = String(note.type);
+  document.getElementById('npX').value = note.positionX;
+  document.getElementById('npY').value = note.yOffset || 0;
+  document.getElementById('npV').value = note.visibleTime == null ? 999999 : note.visibleTime;
+  document.getElementById('npA').value = note.alpha == null ? 255 : note.alpha;
+  document.getElementById('npS').value = note.size == null ? 1 : note.size;
+  document.getElementById('npF').value = note.speed == null ? 1 : note.speed;
+  document.getElementById('npHold').value = duration.toFixed(3);
+  document.getElementById('npHold').disabled = note.type !== 2;
+  document.getElementById('npTint').value = note.tint ? note.tint.join(',') : '';
+  document.getElementById('npFake').checked = Boolean(note.isFake);
+  pick.textContent = `线 ${selected[0].line} 第 ${selected[0].index} 个`;
+}
+
+document.getElementById('npApply').onclick = () => {
+  const note = selectedNote();
+  if (!note) return;
+  const start = beatValue(note.startTime);
+  const nextType = Number(document.getElementById('npType').value);
+  const x = Number(document.getElementById('npX').value);
+  const y = Number(document.getElementById('npY').value);
+  const visible = Number(document.getElementById('npV').value);
+  const alpha = Number(document.getElementById('npA').value);
+  const size = Number(document.getElementById('npS').value);
+  const speed = Number(document.getElementById('npF').value);
+  const hold = Number(document.getElementById('npHold').value);
+  if (![x, y, visible, alpha, size, speed].every(Number.isFinite)) {
+    statusLabel.textContent = '数值框里有非数字，没改';
+    return;
+  }
+  snapshot();
+  note.type = nextType;
+  note.positionX = Math.round(clamp(x, -STAGE_W / 2, STAGE_W / 2));
+  note.yOffset = Math.round(y);
+  note.visibleTime = visible;
+  note.alpha = Math.round(clamp(alpha, 0, 255));
+  note.size = Math.max(0.01, size);
+  note.speed = Math.max(0.01, speed);
+  note.isFake = document.getElementById('npFake').checked ? 1 : 0;
+  if (nextType === 2) {
+    note.endTime = timeArray(start + Math.max(0, Number.isFinite(hold) ? hold : 0));
+  } else {
+    note.endTime = note.startTime.slice();
+  }
+  const tint = document.getElementById('npTint').value.split(',')
+    .map((channel) => Number(channel.trim()))
+    .filter((channel) => Number.isFinite(channel));
+  if (tint.length === 3) {
+    note.tint = tint.map((channel) => Math.round(clamp(channel, 0, 255)));
+  } else {
+    delete note.tint;
+  }
+  markDirty();
+  statusLabel.textContent = 'note 改了，保存才写回文本';
+};
 
 function snapshot() {
   undoStack.push(JSON.stringify(chart));
-  if (undoStack.length > 40) undoStack.shift();
+  if (undoStack.length > 60) undoStack.shift();
+  redoStack = [];
+  updateHistory();
+}
+
+function updateHistory() {
+  document.getElementById('undo').disabled = !undoStack.length;
+  document.getElementById('redo').disabled = !redoStack.length;
+}
+
+function restoreFrom(text) {
+  chart = JSON.parse(text);
+  endBeat = chartTail();
+  selected = [];
+  syncSeek();
+  markDirty();
+}
+
+function undoOnce() {
+  if (!undoStack.length) return;
+  redoStack.push(JSON.stringify(chart));
+  restoreFrom(undoStack.pop());
+  updateHistory();
+}
+
+function redoOnce() {
+  if (!redoStack.length) return;
+  undoStack.push(JSON.stringify(chart));
+  restoreFrom(redoStack.pop());
+  updateHistory();
 }
 
 function markDirty() {
@@ -441,15 +603,30 @@ canvas.addEventListener('mousedown', (event) => {
   }
   const noteHit = hitNote(point);
   if (noteHit) {
+    const picked = chart.judgeLineList[noteHit.line].notes[noteHit.index];
+    const tail = holdTail(noteHit.line, picked);
+    if (picked.type === 2 && Math.hypot(tail.x - point.x, tail.y - point.y) < 15) {
+      selected = [noteHit];
+      snapshot();
+      drag = {
+        type: 'tail',
+        line: noteHit.line,
+        index: noteHit.index,
+        origin: point,
+        baseSpan: beatValue(picked.endTime) - beatValue(picked.startTime),
+      };
+      markDirty();
+      return;
+    }
     if (!isSelected(noteHit.line, noteHit.index)) selected = [noteHit];
     snapshot();
     drag = {
       type: 'notes',
       origin: point,
-      startX: selected.map((item) => ({
-        line: item.line,
-        index: item.index,
-        base: chart.judgeLineList[item.line].notes[item.index].positionX,
+      startX: selected.map((entry) => ({
+        line: entry.line,
+        index: entry.index,
+        base: chart.judgeLineList[entry.line].notes[entry.index].positionX,
       })),
     };
     markDirty();
@@ -479,12 +656,21 @@ canvas.addEventListener('mousemove', (event) => {
   } else if (drag.type === 'notes') {
     const dx = point.x - drag.origin.x;
     const step = gridStep() ? gridStep() * 120 : 1;
-    drag.startX.forEach((item) => {
-      const note = chart.judgeLineList[item.line].notes[item.index];
+    drag.startX.forEach((entry) => {
+      const note = chart.judgeLineList[entry.line].notes[entry.index];
       if (!note) return;
       note.positionX = Math.round(
-        clamp(item.base + dx, -STAGE_W / 2, STAGE_W / 2) / step) * step;
+        clamp(entry.base + dx, -STAGE_W / 2, STAGE_W / 2) / step) * step;
     });
+  } else if (drag.type === 'tail') {
+    const note = chart.judgeLineList[drag.line].notes[drag.index];
+    if (note) {
+      const step = gridStep() || 0.0625;
+      const start = beatValue(note.startTime);
+      const pulled = drag.baseSpan + (drag.origin.y - point.y) / 90;
+      const end = Math.max(start + step, snapBeat(start + pulled));
+      note.endTime = timeArray(end);
+    }
   } else if (drag.type === 'marquee') {
     marquee.x1 = point.x;
     marquee.y1 = point.y;
@@ -515,29 +701,30 @@ window.addEventListener('mouseup', () => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (event.target.tagName === 'SELECT') return;
+  const tag = event.target.tagName;
+  if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return;
   const key = event.key.toLowerCase();
   if ((event.ctrlKey || event.metaKey) && key === 'z') {
-    if (!undoStack.length) return;
-    chart = JSON.parse(undoStack.pop());
-    endBeat = chartTail();
-    selected = [];
-    syncSeek();
-    markDirty();
+    if (event.shiftKey) redoOnce(); else undoOnce();
+    event.preventDefault();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && key === 'y') {
+    redoOnce();
     event.preventDefault();
     return;
   }
   if ((event.ctrlKey || event.metaKey) && key === 'c') {
     if (!selected.length) return;
-    const picked = selected.map((item) => ({
-      line: item.line,
-      note: JSON.parse(JSON.stringify(chart.judgeLineList[item.line].notes[item.index])),
+    const picked = selected.map((entry) => ({
+      line: entry.line,
+      note: JSON.parse(JSON.stringify(chart.judgeLineList[entry.line].notes[entry.index])),
     }));
-    const base = Math.min(...picked.map((item) => beatValue(item.note.startTime)));
-    clipboard = picked.map((item) => ({
-      line: item.line,
-      note: item.note,
-      offset: beatValue(item.note.startTime) - base,
+    const base = Math.min(...picked.map((entry) => beatValue(entry.note.startTime)));
+    clipboard = picked.map((entry) => ({
+      line: entry.line,
+      note: entry.note,
+      offset: beatValue(entry.note.startTime) - base,
     }));
     statusLabel.textContent = `复制了 ${clipboard.length} 个 note`;
     return;
@@ -559,9 +746,9 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.key === 'Delete' && selected.length) {
     snapshot();
-    [...selected].sort((a, b) => b.index - a.index).forEach((item) => {
-      const line = chart.judgeLineList[item.line];
-      if (line) line.notes.splice(item.index, 1);
+    [...selected].sort((a, b) => b.index - a.index).forEach((entry) => {
+      const line = chart.judgeLineList[entry.line];
+      if (line) line.notes.splice(entry.index, 1);
     });
     selected = [];
     markDirty();
@@ -613,31 +800,34 @@ document.getElementById('newChart').onclick = async () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name, bpm: Number(bpm) }),
     });
-    const result = await response.json();
-    if (!result.ok) {
-      statusLabel.textContent = `新建失败：${result.error}`;
+    const reply = await response.json();
+    if (!reply.ok) {
+      statusLabel.textContent = `新建失败：${reply.error}`;
       return;
     }
-    chart = result.chart;
-    document.getElementById('file').textContent = result.file;
+    chart = reply.chart;
+    document.getElementById('file').textContent = reply.file;
     beat = 0;
     endBeat = chartTail();
     selected = [];
+    undoStack = [];
+    redoStack = [];
+    updateHistory();
     syncSeek();
     refreshPanels();
     render();
-    statusLabel.textContent = `新建 ${result.file}`;
+    statusLabel.textContent = `新建 ${reply.file}`;
   } catch (err) {
     statusLabel.textContent = `新建失败：${err.message}`;
   }
 };
 
 document.getElementById('addBpm').onclick = () => {
-  const value = prompt(`在第 ${beat.toFixed(2)} 拍插入多少 BPM？`, '200');
-  if (!value) return;
+  const bpm_text = prompt(`在第 ${beat.toFixed(2)} 拍插入多少 BPM？`, '200');
+  if (!bpm_text) return;
   const at = Number(beat.toFixed(6));
   chart.BPMList = chart.BPMList.filter((point) => Math.abs(beatValue(point.startTime) - at) > 1e-6);
-  chart.BPMList.push({ bpm: Number(value), startTime: timeArray(at) });
+  chart.BPMList.push({ bpm: Number(bpm_text), startTime: timeArray(at) });
   chart.BPMList.sort((a, b) => beatValue(a.startTime) - beatValue(b.startTime));
   refreshPanels();
   render();
@@ -647,8 +837,8 @@ document.getElementById('addBpm').onclick = () => {
 document.getElementById('mirror').onclick = () => {
   if (!selected.length) return;
   snapshot();
-  selected.forEach((item) => {
-    const note = chart.judgeLineList[item.line].notes[item.index];
+  selected.forEach((entry) => {
+    const note = chart.judgeLineList[entry.line].notes[entry.index];
     if (note) note.positionX = -note.positionX;
   });
   markDirty();
@@ -660,16 +850,16 @@ document.getElementById('save').onclick = async () => {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(chart),
     });
-    const result = await response.json();
-    if (result.ok) {
-      chart = result.chart;
+    const reply = await response.json();
+    if (reply.ok) {
+      chart = reply.chart;
       endBeat = chartTail();
       syncSeek();
-      statusLabel.textContent = `写回去了：${result.lines} 条线 ${result.notes} 个 note`;
+      statusLabel.textContent = `写回去了：${reply.lines} 条线 ${reply.notes} 个 note`;
       refreshPanels();
       render();
     } else {
-      statusLabel.textContent = `保存失败：${result.error}`;
+      statusLabel.textContent = `保存失败：${reply.error}`;
     }
   } catch (err) {
     statusLabel.textContent = `保存失败：${err.message}`;
@@ -679,26 +869,66 @@ document.getElementById('save').onclick = async () => {
 document.getElementById('export').onclick = async () => {
   try {
     const response = await fetch('/export', { method: 'POST', body: '{}' });
-    const result = await response.json();
-    statusLabel.textContent = result.ok ? `打好了：${result.archive}` : `打包失败：${result.error}`;
+    const reply = await response.json();
+    statusLabel.textContent = reply.ok ? `打好了：${reply.archive}` : `打包失败：${reply.error}`;
   } catch (err) {
     statusLabel.textContent = `打包失败：${err.message}`;
   }
 };
 
-document.getElementById('undo').onclick = () => {
-  if (!undoStack.length) return;
-  chart = JSON.parse(undoStack.pop());
-  endBeat = chartTail();
-  selected = [];
-  syncSeek();
+document.getElementById('undo').onclick = undoOnce;
+document.getElementById('redo').onclick = redoOnce;
+
+document.getElementById('alignX').onclick = () => {
+  if (selected.length < 2) {
+    statusLabel.textContent = '至少选两个 note 才有对齐的意义';
+    return;
+  }
+  snapshot();
+  const anchor = chart.judgeLineList[selected[0].line].notes[selected[0].index];
+  const targetX = anchor.positionX;
+  selected.forEach((entry) => {
+    const note = chart.judgeLineList[entry.line].notes[entry.index];
+    if (note) note.positionX = targetX;
+  });
   markDirty();
+  statusLabel.textContent = `都对齐到 x=${targetX}`;
 };
 
-fetch('/chart.json').then((r) => r.json()).then((data) => {
-  chart = data;
+document.getElementById('alignBeat').onclick = () => {
+  if (!selected.length) return;
+  if (!gridStep()) {
+    statusLabel.textContent = '网格是「不限」，先选个网格';
+    return;
+  }
+  snapshot();
+  selected.forEach((entry) => {
+    const note = chart.judgeLineList[entry.line].notes[entry.index];
+    if (!note) return;
+    const span = beatValue(note.endTime) - beatValue(note.startTime);
+    const start = snapBeat(beatValue(note.startTime));
+    note.startTime = timeArray(start);
+    note.endTime = timeArray(start + span);
+  });
+  markDirty();
+  statusLabel.textContent = `按 1/${Math.round(1 / gridStep())} 拍对齐了`;
+};
+
+fetch('/chart.json').then((r) => r.json()).then((payload) => {
+  chart = payload;
   beat = 0;
+  const jump = Number(new URLSearchParams(location.search).get('beat'));
+  if (Number.isFinite(jump) && jump > 0) beat = jump;
+  const pickParam = new URLSearchParams(location.search).get('pick');
+  if (pickParam) {
+    const [lineIndex, noteIndex] = pickParam.split(',').map(Number);
+    if (chart.judgeLineList[lineIndex] && chart.judgeLineList[lineIndex].notes[noteIndex]) {
+      linePick = lineIndex;
+      selected = [{ line: lineIndex, index: noteIndex }];
+    }
+  }
   endBeat = chartTail();
+  updateHistory();
   syncSeek();
   fetch('/info').then((r) => r.json()).then((info) => {
     document.getElementById('file').textContent = info.file;
