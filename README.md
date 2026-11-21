@@ -28,11 +28,24 @@ R0.2+2
 python phil.py build examples/demo.phil          # 生成 examples/demo.json
 python phil.py build x.phil -o out/chart.json    # 指定输出
 python phil.py build x.phil --check              # 只编译不落盘
+python phil.py pec examples/demo.phil            # 另出 examples/demo.pec
 ```
 
 只依赖 Python 3 标准库，没有第三方包。编译器不联网，不读环境变量。
 
 `build.cmd` 一次跑完语法检查、单元测试和示例编译。
+
+## 先看一眼再拿去用
+
+`preview.html` 是个零依赖单页，读 RPE 的 json 按真实坐标画出来，能拖时间轴、能播放。开本地服务后直接挂参数载入：
+
+```
+python -m http.server 8123
+# 浏览器打开 http://127.0.0.1:8123/preview.html?chart=examples/demo.json
+```
+
+双击 html 打开也行，但 `file://` 下 fetch 会被拦，只能在页面里拖 json 进去。判定线的位置、旋转、透明度、note 的落点都能对上，比装 RPE 快。
+
 
 ## 输出什么
 
@@ -42,18 +55,32 @@ python phil.py build x.phil --check              # 只编译不落盘
 
 ## 能做什么，不能做什么
 
-能：多判定线（含父子）、每线独立的四个事件通道、背面 note、假音符、`she:(...)` 函数复用一段编排、`[小节:拍]` 与 `+n` 两种时间写法。
+能：多判定线（含父子）、每线独立的四个事件通道、背面 note、假音符、note 的 `v/y/a/s` 四个属性、`she:(...)` 函数复用一段编排、`[小节:拍]` 与 `+n` 两种时间写法、另出一份 PEC。
 
 不能：
 
-- 只出 RPE 的 json，不出 PEC。PEC 需要额外修正，另外 RPE 自己也能导。
+- note 染色、`attachUI`、`tintHitEffects`、贝塞尔缓动没进语法。这几个字段名在 RPE 各版本上不完全一致，没真机验证过不敢乱写，先用默认值。
 - 函数参数不能带空格。要传 `"一首歌"` 这种得先改分词，目前没做。
-- `visibleTime`、`yOffset`、音符染色、`attachUI`、贝塞尔缓动这些没暴露到语法里，编译出来是默认值。要精细调就在 RPE 里改，PhiL 只负责把骨架搭好。
 - 判定线贴图固定 `line.png`，谱面根目录得有这张图，否则 RPE 里线是空白的。
+
+## PEC 那一路
+
+`phil.py pec` 按 Phira 文档里的 PE 格式输出：第一行 offset，`bp` 起 BPM 行，事件用 `cp/cm`、`cd/cr`、`ca/cf`、`cv`，note 用 `n1`~`n4`，时间按 1/32 拍。坐标从 RPE 的 ±675/±450 换算成 PEC 的 2048×1400，角度取反（PEC 顺时针为正）。
+
+三条硬限制，写在这免得踩：
+
+- PEC 的移动只有一条同步缓动（`cm`），X 和 Y 通道缓动不一样时按 X 的走，Y 会有一点形状差。
+- 速度事件没有缓动，每段起点当瞬时 `cv` 写，`1.0` 倍率对应 `10.000`。
+- PEC 的 offset 读的时候会自己减 175 毫秒，这 175 我没往输出里补，差这么多。
+
+超过 30 条判定线直接报错，PEC 承载不了。
+
 
 ## 还没验证的部分
 
-生成的 json 过了结构断言和 11 个单元测试（字段齐、时间链连续、坐标换算、宏展开、错误路径），但没有在真 RPE 里打开过——这台机器上没装。第一次用之前建议先拿一段 8 拍的小谱试一下，确认判定线位置和 note 高度符合预期。
+json 过了 21 个单元测试（字段齐、时间链连续、坐标换算、note 属性、宏展开、PEC 输出、错误路径），也用 `preview.html` 渲染核对过位置。但没在真 RPE 里打开——这台机器上装过又卸了，社区包的安装器会往 D 盘根目录撒文件、还捆一个 JDK。
+
+第一次用之前建议先拿一段 8 拍的小谱试一下，确认判定线位置和 note 高度符合预期。
 
 如果判定线全透明，检查是不是漏了 `al` 通道的锚点行。如果 note 全堆在中间，检查 `@use` 是不是漏了。
 
@@ -63,6 +90,7 @@ python phil.py build x.phil --check              # 只编译不落盘
 phil.py        编译器，单文件
 test_phil.py   单元测试
 SPEC.md        语法规范
+preview.html   谱面预览器，零依赖
 build.cmd      检查 + 测试 + 编译示例
-examples/      demo.phil 和它编出来的 json
+examples/      demo.phil、demo.json、demo.pec
 ```
