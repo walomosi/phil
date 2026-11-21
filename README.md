@@ -33,7 +33,11 @@ python phil.py build x.phil --serve --port 8123  # 起服务，改完自动刷�
 python phil.py pec examples/demo.phil            # 另出 examples/demo.pec
 python phil.py decompile chart.json -o chart.phil # json 反推成文本
 python phil.py slice chart.json --beats 8:16 --name cut -o lib/cut.phil
+python phil.py build x.phil --phira             # 打成 Phira 本地导入认的 zip
+python phil.py editor examples/fun.phil         # 起编谱器窗口
 ```
+
+音频用 `@music "曲目.mp3"` 引，路径相对谱面文件；`--phira` 会把它和图一起塞进包。变速写 `@bpm 240 @at [4:0]`，位置是小节:拍。事件层写 `layer 2 { ... }`，最多到 4。判定线可以直接写属性 `@line L0 z=3 group=1 cover=0 anchor=0.2,0.8 rotate=0`；note 后缀多了 `f`（下落倍率）和 `t255,80,80`（染色）。
 
 函数库放在 `lib/`，谱面用 `@import ../lib/std.phil` 引。库里只能写 `she:(...)`，写 note 或判定线直接报错；本谱面同名定义会覆盖库版本。
 
@@ -53,6 +57,17 @@ python -m http.server 8123
 双击 html 打开也行，但 `file://` 下 fetch 会被拦，只能在页面里拖 json 进去。判定线的位置、旋转、透明度、note 的落点都能对上，比装 RPE 快。
 
 页头那排是划段用的：按住 Shift 在时间轴上拖一段，挑好判定线和函数名，点「存进函数库」就会弹保存框把 `she:(...)` 写到你指定的 `.phil`。浏览器不给文件选择器的时候退成下载，把文件拖回 `lib/` 效果一样；只想贴到现有库里就先点「复制代码」。
+
+## 编谱器
+
+`python phil.py editor examples/fun.phil` 会起一个本地窗口，画布上直接拖判定线、放 note、改事件终点值，保存时后端把内存里的 json 反编译回 `.phil` 再编译一遍自证没写坏。双击 `编谱器.cmd 谱面.phil` 一样的效果。
+
+- 拖判定线：按住线拉，改当前拍所在那一段的 mx/my 终值
+- Shift + 点空白：在指针位置放一个 note，类型由页头的 Q/W/E/R 决定
+- 点 note：选中后拖动改 x，Delete 删掉，Ctrl+Z 撤回
+- 底栏拖时间轴换拍；侧栏双击一行能跳到对应事件
+
+只编第一层事件，多层和宏还得回文本里改。保存走的是反编译，注释和函数名会没。
 
 
 ## 输出什么

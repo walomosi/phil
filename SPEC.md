@@ -46,7 +46,7 @@ E0.3'?        背面 + 假
 
 ### note 属性
 
-字母、位置、`'`、`?` 之后还能挂四个属性，空格分隔，顺序无所谓：
+字母、位置、`'`、`?` 之后还能挂属性，空格分隔，顺序无所谓：
 
 | 后缀 | 字段 | 含义 | 默认 |
 |---|---|---|---|
@@ -54,6 +54,8 @@ E0.3'?        背面 + 假
 | `y40` | `yOffset` | 纵向下移多少像素 | 0 |
 | `a160` | `alpha` | 不透明度 0~255 | 255 |
 | `s0.8` | `size` | 尺寸倍率 | 1 |
+| `f2` | `speed` | 下落倍率，也决定 `yOffset` 的实际位移 | 1 |
+| `t255,80,80` | `tint` | 染色，三个 0~255 分量 | 不染色 |
 
 ```
 Q0.5 v2            提前两拍就出来
@@ -61,9 +63,10 @@ Q0.5 y40           往下挪 40 像素
 W0.2 a120          半透明的黄键
 R0.5+2 s0.9        细一点的长条
 E0.3'? y30         背面 + 假 + 下移，可以叠
+Q0.5 t255,80,80    染成偏红
 ```
 
-`v` 是拍数不是秒。别的键写 `+n` 会被忽略，`a` 超范围直接报错。
+`v` 是拍数不是秒。别的键写 `+n` 会被忽略，`a`、`s`、`f` 超范围直接报错。
 
 一行可以串多个，用 ` / ` 隔开。同一行共享该行的时间头。
 
@@ -83,8 +86,12 @@ E0.3'? y30         背面 + 假 + 下移，可以叠
 
 ```
 @meta bpm 174 offset 320 level 15
-@meta name "Song" charter "me" composer "someone" song "base.mp3"
+@meta name "Song" charter "me" composer "someone"
 @meta meter 4
+
+@music "曲目.mp3"
+@bpm 174
+@bpm 240 @at [4:0]
 
 @line L0 z 0
 @line L1 z 20 father L0
@@ -93,7 +100,33 @@ E0.3'? y30         背面 + 假 + 下移，可以叠
 
 `@meta offset` 单位毫秒，正数表示谱面比音乐快，和 RPE 的 META.offset 一致。
 
+`@music` 引音频，路径相对谱面文件；`build --phira` 会把它一起打包，`META.song` 自动取文件名。
+
+`@bpm` 不带 `@at` 是改基础 BPM；带 `@at [小节:拍]` 是变速点，编译成 `BPMList` 的多个条目，`chartTime` 按分段积分算。变速点写在谱面最前面时不用管顺序，编译器会排好。
+
 `z` 对应 `zOrder`，`father` 是父线名字，编译成索引。`@use` 之后出现的 note 都挂在这条线上，直到下一条 `@use`。
+
+判定线还能带这些属性，写成 `key=value` 或 `key value` 都行：
+
+| 属性 | 字段 | 默认 | 说明 |
+|---|---|---|---|
+| `z` | `zOrder` | 0 | 图层，±100 |
+| `father` | `father` | -1 | 父线名 |
+| `group` | `Group` | 0 | 分组编号 |
+| `cover` | `isCover` | 1 | 1 遮背面 note，0 不遮 |
+| `anchor` | `anchor` | 0.5,0.5 | 纹理锚点 |
+| `rotate` | `rotateWithFather` | 1 | 0 = 不继承父线旋转 |
+
+## 事件层
+
+```
+@L0.mx [0:0] 0.5 lin 0
+layer 2 {
+  @L0.mx [0:0] 0.6 ob 4
+}
+```
+
+`layer 0` 是默认层，可以不写大括号直接写事件。编号 0~4，超过报错。层与层之间各自维护时间游标（`+n` 只在本层里累加），输出成 RPE 的 `eventLayers` 数组。层内事件叠加的语义跟 RPE 一致，编译层不做合并。
 
 ## 判定线事件
 
@@ -212,7 +245,11 @@ n3 / n4 同 n1            Flick / Drag
 
 ## 预览
 
-`preview.html` 直接读 json，按同一套坐标和缓动画判定线与 note，带时间轴。开 http 服务后 `preview.html?chart=examples/demo.json` 会自动载入。
+`preview.html` 直接读 json，按同一套坐标和缓动画判定线与 note，带时间轴。开 http 服务后 `preview.html?chart=examples/demo.json` 会自动载入。BPM 有变速点时，时间显示和播放速度都按 `BPMList` 分段积分。
+
+## 编谱器
+
+`phil editor x.phil` 起一个本地窗口，画布上拖判定线、放 note、改事件终值，保存时后端把内存里的 json 用 `to_phil` 反编译回文本、再编译一遍校验。只编第一层事件，宏与多层仍回文本改。`--phira` 打包按钮也在这个窗口里。
 
 ## 边界
 
@@ -220,4 +257,6 @@ n3 / n4 同 n1            Flick / Drag
 - note 的 x 超出 0~1 不报错，会落到屏幕外，RPE 里看不见但物量算。这是故意的，叠判定线时常需要。
 - 事件不自动补齐中间空档。两条事件之间留空，RPE 会在空档取前一条的结束值，看起来是硬的，通常就是你想要的。
 - Hold 的 `+n` 是拍数，不是秒。BPM 变了之后这个长度不变，这是 RPE 的原始语义。
+- 图形化的东西（imageLayer、打击特效 effect、视频、attachUI、自定义 Texture）不写，`Texture` 固定 `line.png`，Phira 用默认皮肤。
+- `--phira` 打出来的包只含 chart.json、info.yml、音频、图；难度等级取自 `@meta level`，`difficulty` 取整数，没填就是 0。
 - PEC 最多 30 条判定线，超了报错。XY 只有一条同步缓动，两通道缓动不同时按 X 走。offset 里的 175 毫秒没补，模拟器会自己减。
