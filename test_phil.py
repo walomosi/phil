@@ -1,6 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from phil import PhiLError, compile_source, easing_value, to_pec
+from phil import (PhiLError, compile_source, easing_value, slice_function, to_pec, to_phil,
+                  write_preview_html)
 
 BASE = """
 @meta bpm 174 level 15 name "t"
@@ -174,6 +177,104 @@ R0.5+1
         text = to_pec(compile_source(self.SOURCE))
         self.assertIn("cp 0 0.000 1024.000 700.000", text)
         self.assertIn("cv 0 0.000 10.000", text)
+
+
+class LibraryTest(unittest.TestCase):
+    def _write(self, tmp: str, name: str, text: str) -> Path:
+        target = Path(tmp) / name
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def test_imported_function_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "lib.phil", "she:(mark l) {\n  @$l.al [0:0] 255 lin 0\n}\n")
+            chart_file = self._write(tmp, "c.phil", "@import lib.phil\n@line L0 z 0\nshe:(mark L0)\n")
+            chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
+            self.assertTrue(chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"])
+
+    def test_library_rejects_notes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "bad.phil", "[0:0]\nQ0.5\n")
+            chart_file = self._write(tmp, "c.phil", "@import bad.phil\n@line L0 z 0\n")
+            with self.assertRaises(PhiLError):
+                compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
+
+    def test_local_definition_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "lib.phil", "she:(paint l) {\n  @$l.al [0:0] 10 lin 0\n}\n")
+            chart_file = self._write(
+                tmp, "c.phil",
+                "@import lib.phil\nshe:(paint l) {\n  @$l.al [0:0] 200 lin 0\n}\n@line L0 z 0\nshe:(paint L0)\n")
+            chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
+            alphas = chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"]
+            self.assertEqual(alphas[-1]["end"], 200.0)
+
+    def test_import_cycle_terminates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write(tmp, "a.phil", "@import b.phil\nshe:(one l) {\n  @$l.al [0:0] 1 lin 0\n}\n")
+            self._write(tmp, "b.phil", "@import a.phil\nshe:(two l) {\n  @$l.al [0:0] 2 lin 0\n}\n")
+            chart_file = self._write(tmp, "c.phil", "@import a.phil\n@line L0 z 0\nshe:(two L0)\n")
+            chart = compile_source(chart_file.read_text(encoding="utf-8"), chart_file.parent)
+            self.assertTrue(chart["judgeLineList"][0]["eventLayers"][0]["alphaEvents"])
+
+
+class DecompileTest(unittest.TestCase):
+    def test_round_trip_keeps_every_note(self):
+        chart = compile_source(BASE)
+        again = compile_source(to_phil(chart))
+        self.assertEqual(
+            sum(len(l["notes"]) for l in chart["judgeLineList"]),
+            sum(len(l["notes"]) for l in again["judgeLineList"]))
+
+    def test_flags_survive(self):
+        self.assertIn("Q0.3'?", to_phil(compile_source(BASE)))
+
+    def test_compiler_padding_is_not_written_back(self):
+        text = to_phil(compile_source(BASE))
+        self.assertNotIn("-1000000", text)
+        self.assertNotIn("100000", text)
+
+    def test_event_values_survive(self):
+        source = """
+@line L0 z 0
+@L0.mv [0:0] 0.5,0.5 lin 0
+@L0.mv [0:1] 0.5,0.1 io 2
+"""
+        again = compile_source(to_phil(compile_source(source)))
+        ends = [e["end"] for e in again["judgeLineList"][0]["eventLayers"][0]["moveYEvents"]]
+        self.assertIn(-360.0, ends)
+
+
+class SliceTest(unittest.TestCase):
+    SOURCE = """
+@line L0 z 0
+@L0.mv [0:0] 0.5,0.5 lin 0
+@L0.mv [2:0] 0.5,0.2 io 4
+@L0.sp [3:0] 2 lin 0
+"""
+
+    def test_function_body_is_parameterised(self):
+        text = slice_function(compile_source(self.SOURCE), 0, 8, 16, "cut")
+        self.assertIn("she:(cut l t) {", text)
+        self.assertIn("@$l.my $t", text)
+
+    def test_instant_event_is_kept(self):
+        text = slice_function(compile_source(self.SOURCE), 0, 8, 16, "cut")
+        self.assertIn("@$l.sp", text)
+
+    def test_outside_window_is_cut(self):
+        text = slice_function(compile_source(self.SOURCE), 0, 0, 8, "cut")
+        self.assertNotIn("0.2", text)
+
+
+class PreviewHtmlTest(unittest.TestCase):
+    def test_chart_is_embedded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "p.html"
+            write_preview_html(compile_source(BASE), target)
+            text = target.read_text(encoding="utf-8")
+            self.assertIn('id="phil-chart"', text)
+            self.assertIn("judgeLineList", text)
 
 
 class EasingTest(unittest.TestCase):

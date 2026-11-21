@@ -34,6 +34,11 @@ TAIL_BEAT = 100000.0
 HEAD_BEAT = -1000000.0
 MAX_MACRO_DEPTH = 8
 
+# 编号反查代号。io 和 ios 都是 6，取先出现的那个。
+EASING_NAME = {}
+for _name, _num in EASING.items():
+    EASING_NAME.setdefault(_num, _name)
+
 NOTE_RE = re.compile(r"^([QWER])([-0-9.,]+)(?:\+([0-9.]+))?(['?]*)(.*)$")
 TIME_RE = re.compile(r"^\[(\d+):([0-9.]+)\]$")
 REL_TIME_RE = re.compile(r"^\+([0-9.]+)$")
@@ -43,6 +48,7 @@ MACRO_CALL = re.compile(r"^she:\(\s*(\w+)\s+([^)]*?)\s*\)$")
 EVENT_RE = re.compile(r"^@(\w+)\.(mv|mx|my|rot|al|sp)$")
 NOTE_ATTR_RE = re.compile(r"^([vyas])(-?[0-9.]+)$")
 NOTE_ATTR_LIMITS = {"a": (0.0, 255.0)}
+IMPORT_RE = re.compile(r"^@import\s+(\S.*)$")
 
 
 class PhiLError(Exception):
@@ -641,6 +647,217 @@ def to_pec(chart: dict) -> str:
     return "\n".join(rows) + "\n"
 
 
+_NOTE_KEYS = {1: "Q", 4: "W", 3: "E", 2: "R"}
+DEFAULT_VISIBLE = 999999.0
+
+
+def _short(value: float) -> str:
+    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def _norm_x(position_x: float) -> float:
+    return round(position_x / STAGE_W + 0.5, 4)
+
+
+def _norm_y(rpe_y: float) -> float:
+    return round(rpe_y / STAGE_H + 0.5, 4)
+
+
+def _beat_str(beat: float, meter: int = 4) -> str:
+    """绝对拍写回 [小节:拍]。反编译时不知道原来的 meter，按 4 折，拍值等价。"""
+    bar = int(math.floor(beat / meter + 1e-9))
+    rest = beat - bar * meter
+    return f"[{bar}:{_short(rest)}]"
+
+
+def _is_pad(ev: dict) -> bool:
+    """编译器补的三类段：头锚点、尾锚点、空档保持。写回去只会变成噪音。"""
+    t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+    if t0 <= HEAD_BEAT + 1 or t1 >= TAIL_BEAT - 1:
+        return True
+    return ev["easingType"] == 1 and abs(ev["end"] - ev["start"]) < 1e-9 and t1 - t0 > 1e-6
+
+
+def _value_at(ev: dict, beat: float) -> float:
+    t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+    if beat <= t0 or t1 - t0 < 1e-9:
+        return ev["start"]
+    if beat >= t1:
+        return ev["end"]
+    p = (beat - t0) / (t1 - t0)
+    return ev["start"] + (ev["end"] - ev["start"]) * easing_value(ev["easingType"], p)
+
+
+def _line_names(lines: list[dict]) -> list[str]:
+    """json 里的 Name 什么都能写，但 @线名 只吃 \\w+，不合格就退回 L0、L1。"""
+    used: set[str] = set()
+    names: list[str] = []
+    for index, line in enumerate(lines):
+        raw = str(line.get("Name") or "")
+        name = raw if re.fullmatch(r"\w+", raw) and raw not in used else f"L{index}"
+        used.add(name)
+        names.append(name)
+    return names
+
+
+def _note_token(note: dict) -> str:
+    token = f"{_NOTE_KEYS[note['type']]}{_short(_norm_x(note['positionX']))}"
+    if note["type"] == 2:
+        span = beat_value(note["endTime"]) - beat_value(note["startTime"])
+        token += f"+{_short(span)}"
+    if note["above"] == 2:
+        token += "'"
+    if note["isFake"]:
+        token += "?"
+    if abs(note["visibleTime"] - DEFAULT_VISIBLE) > 1e-6:
+        token += f" v{_short(note['visibleTime'])}"
+    if abs(note["yOffset"]) > 1e-6:
+        token += f" y{_short(note['yOffset'])}"
+    if int(note["alpha"]) != 255:
+        token += f" a{int(note['alpha'])}"
+    if abs(note["size"] - 1.0) > 1e-6:
+        token += f" s{_short(note['size'])}"
+    return token
+
+
+def _note_block(notes: list[dict]) -> list[str]:
+    groups: dict[float, list[dict]] = {}
+    for note in notes:
+        groups.setdefault(round(beat_value(note["startTime"]), 6), []).append(note)
+    rows: list[str] = []
+    for beat in sorted(groups):
+        rows.append(_beat_str(beat))
+        ordered = sorted(groups[beat], key=lambda n: n["positionX"])
+        rows.append(" / ".join(_note_token(n) for n in ordered))
+    return rows
+
+
+def _fmt_channel(channel: str, value: float) -> str:
+    if channel == "mx":
+        return _short(_norm_x(value))
+    if channel == "my":
+        return _short(_norm_y(value))
+    return _short(value)
+
+
+def _event_row(name: str, channel: str, ev: dict, value: str | None = None) -> str:
+    t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+    shown = value if value is not None else _fmt_channel(channel, ev["end"])
+    code = EASING_NAME.get(ev["easingType"], "lin")
+    return f"@{name}.{channel} {_beat_str(t0)} {shown} {code} {_short(t1 - t0)}"
+
+
+def _aligned(mx: list[dict], my: list[dict]) -> bool:
+    if len(mx) != len(my):
+        return False
+    for a, b in zip(mx, my):
+        if beat_value(a["startTime"]) != beat_value(b["startTime"]):
+            return False
+        if beat_value(a["endTime"]) != beat_value(b["endTime"]):
+            return False
+    return True
+
+
+def _event_block(name: str, layers: list[dict]) -> list[str]:
+    layer = layers[0] if layers else {}
+    mx = [e for e in layer.get("moveXEvents", []) if not _is_pad(e)]
+    my = [e for e in layer.get("moveYEvents", []) if not _is_pad(e)]
+    rows: list[str] = []
+    if mx and my and _aligned(mx, my):
+        for a, b in zip(mx, my):
+            pair = f"{_fmt_channel('mx', a['end'])},{_fmt_channel('my', b['end'])}"
+            rows.append(_event_row(name, "mv", a, pair))
+    else:
+        rows += [_event_row(name, "mx", e) for e in mx]
+        rows += [_event_row(name, "my", e) for e in my]
+    for channel, field in (("rot", "rotateEvents"), ("al", "alphaEvents"), ("sp", "speedEvents")):
+        rows += [_event_row(name, channel, e) for e in layer.get(field, []) if not _is_pad(e)]
+    return rows
+
+
+def to_phil(chart: dict) -> str:
+    """把 RPE json 拆回文本。宏、注释、原始分组都还原不了，出来的是等价骨架。"""
+    meta = chart.get("META", {})
+    lines = chart["judgeLineList"]
+    names = _line_names(lines)
+
+    rows = ["# 从 RPE json 反编译。宏和注释没了，编排意图也看不出，只是结构等价"]
+    head = f"@meta bpm {_short(chart['BPMList'][0]['bpm'])}"
+    for key in ("offset", "level", "name", "charter", "composer", "song"):
+        value = meta.get(key)
+        if value in (None, ""):
+            continue
+        head += f' {key} "{value}"' if isinstance(value, str) else f" {key} {value}"
+    rows += [head, ""]
+
+    for index, line in enumerate(lines):
+        decl = f"@line {names[index]} z {line.get('zOrder', 0)}"
+        father = line.get("father", -1)
+        if isinstance(father, int) and 0 <= father < len(names):
+            decl += f" father {names[father]}"
+        rows.append(decl)
+    rows.append("")
+
+    for index, line in enumerate(lines):
+        if not line["notes"]:
+            continue
+        rows.append(f"@use {names[index]}")
+        rows += _note_block(line["notes"])
+        rows.append("")
+
+    for index, line in enumerate(lines):
+        rows += _event_block(names[index], line.get("eventLayers") or [])
+        rows.append("")
+    return "\n".join(rows).rstrip() + "\n"
+
+
+def _clip_channel(channel: str, events: list[dict], start: float, end: float) -> list[str]:
+    """a~b 拍里的事件。端点落在事件中间就按原缓动插值截断，别写成硬跳。"""
+    rows = [f"@$l.{channel} $t {_fmt_channel(channel, _event_value(events, start))} lin 0"]
+    cursor = start
+    for ev in events:
+        if _is_pad(ev):
+            continue
+        t0, t1 = beat_value(ev["startTime"]), beat_value(ev["endTime"])
+        if t1 <= start + 1e-9:
+            continue
+        if t0 >= end - 1e-9:
+            break
+        if t1 - t0 < 1e-9:
+            # 瞬时事件（速度、0 拍跳变）没有区间可截，落到窗口内就整条抄
+            code = EASING_NAME.get(ev["easingType"], "lin")
+            rows.append(f"@$l.{channel} +{_short(t0 - cursor)} {_fmt_channel(channel, ev['end'])} {code} 0")
+            cursor = t0
+            continue
+        lo, hi = max(t0, start), min(t1, end)
+        if hi - lo < 1e-9:
+            continue
+        code = EASING_NAME.get(ev["easingType"], "lin")
+        rows.append(f"@$l.{channel} +{_short(lo - cursor)} {_fmt_channel(channel, _value_at(ev, hi))} {code} {_short(hi - lo)}")
+        cursor = hi
+    return rows
+
+
+def slice_function(chart: dict, line_index: int, start: float, end: float, name: str,
+                   with_notes: bool = False) -> str:
+    line = chart["judgeLineList"][line_index]
+    layer = _layer0(line)
+    body: list[str] = []
+    for channel, field in (("mx", "moveXEvents"), ("my", "moveYEvents"), ("rot", "rotateEvents"),
+                           ("al", "alphaEvents"), ("sp", "speedEvents")):
+        events = layer.get(field, [])
+        if events:
+            body += _clip_channel(channel, events, start, end)
+    block = [f"she:({name} l t) {{"] + [f"  {row}" for row in body] + ["}"]
+    if with_notes:
+        keep = [n for n in line["notes"] if start - 1e-9 <= beat_value(n["startTime"]) < end - 1e-9]
+        block += ["", "# 下面这段 note 时间是按原谱拍的，搬到别的谱要自己挪",
+                  f"@use {line.get('Name') or f'L{line_index}'}"]
+        block += _note_block(keep)
+    return "\n".join(block) + "\n"
+
+
 def split_fields(text: str) -> list[str]:
     """@meta 的值允许带空格，按 shell 分词把引号内的一整段当单个字段。"""
     return shlex.split(text, posix=False)
@@ -653,6 +870,51 @@ def strip_comments(source: str) -> list[str]:
         if line.strip():
             rows.append(line)
     return rows
+
+
+def _resolve_import(token: str, base_dir: Path) -> Path:
+    path = Path(token)
+    return (path if path.is_absolute() else base_dir / path).resolve()
+
+
+def _load_library(path: Path, loaded: set[Path]) -> dict[str, tuple[list[str], list[str]]]:
+    """库文件只认函数。谱面里的 note 和事件不能塞进库，不然跨谱面一引用就乱套。"""
+    if path in loaded:
+        return {}
+    loaded.add(path)
+    if not path.is_file():
+        raise PhiLError(f"找不到库文件 {path}")
+
+    rows = strip_comments(path.read_text(encoding="utf-8"))
+    own: list[str] = []
+    borrowed: dict[str, tuple[list[str], list[str]]] = {}
+    for row in rows:
+        match = IMPORT_RE.match(row.strip())
+        if match:
+            borrowed.update(_load_library(_resolve_import(match.group(1).strip('"'), path.parent), loaded))
+        else:
+            own.append(row)
+
+    rest, macros = extract_macros(own)
+    stray = [r.strip() for r in rest if r.strip()]
+    if stray:
+        raise PhiLError(f"{path.name} 是库，只能放函数，这里冒出一行：{stray[0]}")
+    borrowed.update(macros)
+    return borrowed
+
+
+def pull_imports(rows: list[str], base_dir: Path) -> tuple[list[str], dict[str, tuple[list[str], list[str]]]]:
+    loaded: set[Path] = set()
+    macros: dict[str, tuple[list[str], list[str]]] = {}
+    keep: list[str] = []
+    for row in rows:
+        match = IMPORT_RE.match(row.strip())
+        if not match:
+            keep.append(row)
+            continue
+        for name, macro in _load_library(_resolve_import(match.group(1).strip('"'), base_dir), loaded).items():
+            macros.setdefault(name, macro)
+    return keep, macros
 
 
 def extract_macros(rows: list[str]) -> tuple[list[str], dict[str, tuple[list[str], list[str]]]]:
@@ -704,9 +966,17 @@ def expand_macro(row: str, macros: dict[str, tuple[list[str], list[str]]], depth
     return expanded
 
 
-def compile_source(source: str) -> dict:
+def compile_source(source: str, base_dir: Path | None = None) -> dict:
     rows = strip_comments(source)
-    rows, macros = extract_macros(rows)
+    rows, lib_macros = pull_imports(rows, base_dir or Path("."))
+    rows, own_macros = extract_macros(rows)
+
+    shadow = sorted(set(lib_macros) & set(own_macros))
+    if shadow:
+        print(f"本谱面覆盖了库函数：{' '.join(shadow)}")
+    macros = dict(lib_macros)
+    macros.update(own_macros)
+
     flat: list[str] = []
     for row in rows:
         flat.extend(expand_macro(row, macros))
@@ -745,27 +1015,121 @@ def compile_source(source: str) -> dict:
     return compiler.to_chart()
 
 
+def write_preview_html(chart: dict, target: Path) -> None:
+    template = Path(__file__).with_name("preview.html").read_text(encoding="utf-8")
+    payload = json.dumps(chart, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    marker = '<canvas id="stage"></canvas>'
+    if marker not in template:
+        raise PhiLError("preview.html 里找不到画布，模板被改过了？")
+    injected = f'<script id="phil-chart" type="application/json">{payload}</script>\n{marker}'
+    target.write_text(template.replace(marker, injected), encoding="utf-8")
+    print(f"-> {target}")
+
+
+def serve_preview(chart_path: Path, port: int = 8123) -> None:
+    import functools
+    import http.server
+    import socketserver
+
+    root = Path(__file__).parent
+    try:
+        rel = chart_path.resolve().relative_to(root)
+    except ValueError:
+        print(f"{chart_path} 不在 {root} 下面，服务起不到它", file=sys.stderr)
+        return
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
+    socketserver.TCPServer.allow_reuse_address = True
+    print(f"预览：http://127.0.0.1:{port}/preview.html?chart={rel.as_posix()}  (Ctrl+C 停)")
+    with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\n服务停了")
+
+
+def _run_decompile(args) -> int:
+    chart_path = Path(args.chart)
+    if not chart_path.is_file():
+        print(f"找不到 {chart_path}", file=sys.stderr)
+        return 2
+    chart = json.loads(chart_path.read_text(encoding="utf-8"))
+    text = to_phil(chart)
+    target = Path(args.output) if args.output else chart_path.with_suffix(".phil")
+    target.write_text(text, encoding="utf-8")
+    lines = len(chart["judgeLineList"])
+    print(f"{chart_path.name}: {lines} 条线 -> {target}")
+    return 0
+
+
+def _run_slice(args) -> int:
+    chart_path = Path(args.chart)
+    if not chart_path.is_file():
+        print(f"找不到 {chart_path}", file=sys.stderr)
+        return 2
+    chart = json.loads(chart_path.read_text(encoding="utf-8"))
+    try:
+        start_text, end_text = args.beats.split(":")
+        start, end = float(start_text), float(end_text)
+    except ValueError:
+        print("--beats 要写成 8:16 这种", file=sys.stderr)
+        return 2
+    if end <= start:
+        print("--beats 的终点得比起点大", file=sys.stderr)
+        return 2
+    if not 0 <= args.line < len(chart["judgeLineList"]):
+        print(f"第 {args.line} 条线不存在", file=sys.stderr)
+        return 2
+
+    text = slice_function(chart, args.line, start, end, args.name, args.notes)
+    target = Path(args.output) if args.output else chart_path.with_suffix(".cut.phil")
+    target.write_text(text, encoding="utf-8")
+    print(f"{chart_path.name}: {start}~{end} 拍 -> {target}")
+    return 0
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(prog="phil", description="PhiL -> RPE chart.json / PEC")
     sub = parser.add_subparsers(dest="command", required=True)
+
     build = sub.add_parser("build", help="compile a .phil file to RPE json")
     build.add_argument("source")
     build.add_argument("-o", "--output")
     build.add_argument("--check", action="store_true", help="compile but write nothing")
+    build.add_argument("--preview", action="store_true", help="also write a self-contained preview html")
+    build.add_argument("--serve", action="store_true", help="compile then serve, browser reloads on change")
+    build.add_argument("--port", type=int, default=8123, help="port for --serve")
+
     pec = sub.add_parser("pec", help="compile a .phil file to PEC text")
     pec.add_argument("source")
     pec.add_argument("-o", "--output")
     pec.add_argument("--check", action="store_true", help="compile but write nothing")
+
+    decomp = sub.add_parser("decompile", help="turn an RPE json back into .phil text")
+    decomp.add_argument("chart")
+    decomp.add_argument("-o", "--output")
+
+    cut = sub.add_parser("slice", help="cut a beat range out of a json as a she: function")
+    cut.add_argument("chart")
+    cut.add_argument("--beats", required=True, help="start:end, e.g. 8:16")
+    cut.add_argument("--name", default="cut", help="function name")
+    cut.add_argument("--line", type=int, default=0, help="which judge line, default 0")
+    cut.add_argument("--notes", action="store_true", help="also dump the notes in that range")
+    cut.add_argument("-o", "--output")
+
     args = parser.parse_args()
+    if args.command == "decompile":
+        return _run_decompile(args)
+    if args.command == "slice":
+        return _run_slice(args)
 
     path = Path(args.source)
     if not path.is_file():
         print(f"找不到 {path}", file=sys.stderr)
         return 2
     try:
-        chart = compile_source(path.read_text(encoding="utf-8"))
+        chart = compile_source(path.read_text(encoding="utf-8"), path.parent)
     except PhiLError as err:
         print(f"{path.name}: {err}", file=sys.stderr)
         return 1
@@ -789,6 +1153,11 @@ def main() -> int:
     target = Path(args.output) if args.output else path.with_suffix(".json")
     target.write_text(json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"-> {target}")
+
+    if args.preview:
+        write_preview_html(chart, target.with_suffix(".preview.html"))
+    if args.serve:
+        serve_preview(target, args.port)
     return 0
 
 
