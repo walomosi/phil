@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy as _copy
 import functools
 import http.server
 import json
@@ -48,20 +49,27 @@ for _name, _num in EASING.items():
     EASING_NAME.setdefault(_num, _name)
 
 NOTE_RE = re.compile(r"^([QWER])([-0-9.,]+)(?:\+([0-9.]+))?(['?]*)(.*)$")
-TIME_RE = re.compile(r"^\[(\d+):([0-9.]+)\]$")
+TIME_RE = re.compile(r"^\[([^:\]]+):([^\]]+)\]$")
 REL_TIME_RE = re.compile(r"^\+([0-9.]+)$")
-HEAD_RE = re.compile(r"^\[(\d+):([0-9.]+)\]\s*(.*)$")
+HEAD_RE = re.compile(r"^\[([^:\]]+):([^\]]+)\]\s*(.*)$")
 MACRO_DEF_HEAD = re.compile(r"^she:\(\s*(\w+)\s*((?:\w+\s*)*)\)\s*\{$")
 MACRO_CALL = re.compile(r"^she:\(\s*(\w+)\s+([^)]*?)\s*\)$")
-EVENT_RE = re.compile(r"^@(\w+)\.(mv|mx|my|rot|al|sp)$")
-NOTE_ATTR_RE = re.compile(r"^([vyasf])(-?[0-9.]+)$")
-NOTE_TINT_RE = re.compile(r"^t(\d{1,3}),(\d{1,3}),(\d{1,3})$")
-NOTE_ATTR_LIMITS = {"a": (0.0, 255.0), "s": (0.0, 4.0), "f": (0.0, 10.0)}
+EVENT_RE = re.compile(r"^@(\w+)\.(mv|mx|my|rot|al|sp|sx|sy)$")
+NOTE_ATTR_RE = re.compile(r"^([vyasfj])(.+)$")
+NOTE_TINT_RE = re.compile(r"^t(.+)$")
+NOTE_HITFX_RE = re.compile(r"^T(.+)$")
+NOTE_HIT_RE = re.compile(r'^h"?(.+?)"?$')
+NOTE_ATTR_LIMITS = {"a": (0.0, 255.0), "s": (0.0, 4.0), "f": (0.0, 10.0), "j": (0.0, 10.0)}
 IMPORT_RE = re.compile(r"^@import\s+(\S.*)$")
 MUSIC_RE = re.compile(r'^@music\s+"?(.+?)"?$')
-BPM_AT_RE = re.compile(r"^@at\s+\[(\d+):([0-9.]+)\]$")
+BPM_AT_RE = re.compile(r"^@at\s+\[([^:\]]+):([^\]]+)\]$")
 CHANNELS = ("mx", "my", "rot", "al", "sp")
+EXTENDED_CHANNELS = ("sx", "sy")
 LAYER_RE = re.compile(r"^layer\s+([0-9]+)\s*\{")
+REP_RE = re.compile(r"^rep\s+(\d+)\s*(?:as\s+(\w+))?\s*\{$")
+ASSIGN_RE = re.compile(r"^\$(\w+)\s*=\s*(.+)$")
+SEQ_RE = re.compile(r"^([QWER])([^'?\s]+?)->([^'?\s]+?)\s*by\s*(\d+)(['?]*)(.*)$")
+LOOP_VARS = ("i", "j", "k", "l")
 
 
 def fresh_layer() -> dict:
@@ -96,25 +104,211 @@ def stage_y(value: float) -> float:
     return round((value - 0.5) * STAGE_H, 3)
 
 
-def parse_note_attrs(text: str) -> dict:
-    """note 后缀：v 提前可见拍数 / y 纵向像素 / a 不透明度 / s 尺寸 / f 下落倍率 / t 染色。
+_EXPR_TOKEN = re.compile(
+    r"\s*(\d+(?:\.\d+)?|\.\d+|\$[A-Za-z_]\w*|[A-Za-z_]\w*|[+\-*/%^(),])")
+CONSTANTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
+FUNCTIONS = {
+    "abs": abs, "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "sqrt": math.sqrt, "floor": math.floor, "ceil": math.ceil,
+    "round": round, "min": min, "max": max, "log": math.log,
+    "atan2": math.atan2, "pow": pow,
+}
 
-    写在引号和问号后面，空格分隔，比如 Q0.5 v2 y40 a200 s0.8 t255,80,80。
+
+def _expr_tokens(text: str) -> list[str]:
+    tokens: list[str] = []
+    cursor = 0
+    while cursor < len(text):
+        match = _EXPR_TOKEN.match(text, cursor)
+        if not match:
+            raise PhiLError(f"表达式里有个不认识的字符 {text[cursor]!r}：{text}")
+        tokens.append(match.group(1))
+        cursor = match.end()
+    return tokens
+
+
+class _ExprParser:
+    """递归下降，四则、括号、乘方和几个函数就够了。不用 eval，免得谱面文件变成代码入口。"""
+
+    def __init__(self, tokens: list[str], variables: dict | None = None) -> None:
+        self.tokens = tokens
+        self.pos = 0
+        self.variables = variables or {}
+
+    def peek(self) -> str:
+        return self.tokens[self.pos] if self.pos < len(self.tokens) else ""
+
+    def take(self, expected: str | None = None) -> str:
+        token = self.peek()
+        if not token:
+            raise PhiLError("表达式写到一半断了")
+        if expected is not None and token != expected:
+            raise PhiLError(f"表达式缺 {expected!r}，这里有 {token!r}")
+        self.pos += 1
+        return token
+
+    def parse(self) -> float:
+        value = self.add()
+        if self.pos != len(self.tokens):
+            raise PhiLError(f"表达式后面多出来 {self.peek()!r}")
+        return value
+
+    def add(self) -> float:
+        value = self.mul()
+        while self.peek() in ("+", "-"):
+            op = self.take()
+            right = self.mul()
+            value = value + right if op == "+" else value - right
+        return value
+
+    def mul(self) -> float:
+        value = self.unary()
+        while self.peek() in ("*", "/", "%"):
+            op = self.take()
+            right = self.unary()
+            if op == "*":
+                value *= right
+            elif op == "/":
+                if abs(right) < 1e-12:
+                    raise PhiLError("表达式里除以 0 了")
+                value /= right
+            else:
+                if abs(right) < 1e-12:
+                    raise PhiLError("表达式里对 0 取余了")
+                value %= right
+        return value
+
+    def unary(self) -> float:
+        if self.peek() in ("+", "-"):
+            op = self.take()
+            return self.unary() if op == "+" else -self.unary()
+        return self.power()
+
+    def power(self) -> float:
+        base = self.atom()
+        if self.peek() == "^":
+            self.take()
+            return base ** self.unary()
+        return base
+
+    def atom(self) -> float:
+        token = self.take()
+        if token == "(":
+            value = self.add()
+            self.take(")")
+            return value
+        if token.startswith("$"):
+            name = token[1:]
+            if name not in self.variables:
+                raise PhiLError(f"变量 ${name} 还没赋值")
+            return float(self.variables[name])
+        if token[0].isdigit() or token[0] == ".":
+            return float(token)
+        if token in CONSTANTS:
+            return CONSTANTS[token]
+        if token in FUNCTIONS:
+            self.take("(")
+            args = [self.add()]
+            while self.peek() == ",":
+                self.take()
+                args.append(self.add())
+            self.take(")")
+            try:
+                return float(FUNCTIONS[token](*args))
+            except TypeError as err:
+                raise PhiLError(f"函数 {token} 的参数不对：{err}") from err
+        raise PhiLError(f"表达式里不认识 {token!r}")
+
+
+def evaluate(expr: object, variables: dict | None = None) -> float:
+    """数值字段都走这里：先试纯数字，不行再按表达式算。$变量 从当前作用域取。"""
+    text = str(expr).strip()
+    if not text:
+        raise PhiLError("这里缺一个数值")
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    try:
+        return _ExprParser(_expr_tokens(text), variables).parse()
+    except ZeroDivisionError as err:
+        raise PhiLError(f"表达式 {text!r} 除零了") from err
+
+
+def _tint_channels(token: str, label: str, variables: dict | None) -> list[int]:
+    parts = [piece for piece in token.split(",") if piece]
+    if len(parts) != 3:
+        raise PhiLError(f"{label} 要写成 R,G,B 三个数，收到 {token!r}")
+    values = [int(round(evaluate(piece, variables))) for piece in parts]
+    if any(value < 0 or value > 255 for value in values):
+        raise PhiLError(f"{label} 的每个分量要在 0~255，收到 {token!r}")
+    return values
+
+
+def split_top_level(text: str, sep: str) -> list[str]:
+    """按 sep 切开，括号里的不算——表达式里会有 / 和 ,。"""
+    pieces: list[str] = []
+    depth = 0
+    start = 0
+    for index, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == sep and depth == 0:
+            pieces.append(text[start:index])
+            start = index + 1
+    pieces.append(text[start:])
+    return [piece.strip() for piece in pieces if piece.strip()]
+
+
+def split_outside(text: str) -> list[str]:
+    """按空格切，但括号里的空格不算分隔——note 里会有 y(20 + $i) 这种写法。"""
+    pieces: list[str] = []
+    depth = 0
+    start = 0
+    for index, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == " " and depth == 0:
+            piece = text[start:index].strip()
+            if piece:
+                pieces.append(piece)
+            start = index + 1
+    tail = text[start:].strip()
+    if tail:
+        pieces.append(tail)
+    return pieces
+
+
+def parse_note_attrs(text: str, variables: dict | None = None) -> dict:
+    """note 后缀：v 提前可见拍数 / y 纵向像素（正数向上）/ a 不透明度 / s 尺寸 /
+    f 下落倍率 / j 判定宽度 / t 染色 / T 打击特效色 / h"音效文件"。
     """
     attrs: dict = {}
-    for token in text.split():
+    for token in split_outside(text):
+        hitfx = NOTE_HITFX_RE.match(token)
+        if hitfx and token.startswith("T"):
+            attrs["tint_hit"] = _tint_channels(hitfx.group(1), "T", variables)
+            continue
         tint = NOTE_TINT_RE.match(token)
-        if tint:
-            parts = [int(part) for part in tint.groups()]
-            if any(part > 255 for part in parts):
-                raise PhiLError(f"tint 的每个分量要在 0~255，收到 {token!r}")
-            attrs["tint"] = parts
+        if tint and token.startswith("t"):
+            attrs["tint"] = _tint_channels(tint.group(1), "tint", variables)
+            continue
+        hit = NOTE_HIT_RE.match(token)
+        if hit and token.startswith("h"):
+            name = hit.group(1).strip('"')
+            if not name:
+                raise PhiLError("h 后面要跟音效文件名")
+            attrs["hitsound"] = name
             continue
         match = NOTE_ATTR_RE.match(token)
         if not match:
-            raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s/f/t")
+            raise PhiLError(f"note 后缀 {token!r} 不认识，只有 v/y/a/s/f/j/t/T/h")
         key, raw = match.groups()
-        value = float(raw)
+        value = evaluate(raw, variables)
         low, high = NOTE_ATTR_LIMITS.get(key, (float("-inf"), float("inf")))
         if not low <= value <= high:
             raise PhiLError(f"note 的 {key} 应在 {low:g}~{high:g}，给了 {value:g}")
@@ -122,11 +316,13 @@ def parse_note_attrs(text: str) -> dict:
     return attrs
 
 
-def parse_time(token: str, bar_beats: int) -> float:
+def parse_time(token: str, bar_beats: int, variables: dict | None = None) -> float:
     match = TIME_RE.match(token)
     if not match:
         raise PhiLError(f"时间要写成 [小节:拍]，收到 {token!r}")
-    return int(match.group(1)) * bar_beats + float(match.group(2))
+    bar = evaluate(match.group(1), variables)
+    rest = evaluate(match.group(2), variables)
+    return bar * bar_beats + rest
 
 
 class PhiLCompiler:
@@ -153,6 +349,9 @@ class PhiLCompiler:
         self.current_layer = 0
         self.current_beat = 0.0
         self.music_source: str | None = None
+        self.vars: dict[str, float] = {}
+        self.grid = 0.0
+        self.default_ease = "lin"
 
     def _declare_line(self, tokens: list[str]) -> None:
         name = tokens[0]
@@ -187,19 +386,22 @@ class PhiLCompiler:
             else:
                 raise PhiLError(f"@line 不认识属性 {key}")
 
-        anchor_pair = [float(part) for part in opts["anchor"].split(",")]
+        anchor_pair = [evaluate(part, self.vars) for part in opts["anchor"].split(",")]
         if len(anchor_pair) != 2:
             raise PhiLError("anchor 要写成 0.5,0.5")
 
         self.lines[name] = {
-            "z": int(opts["z"]),
+            "z": int(evaluate(opts["z"], self.vars)),
             "father": opts["father"],
-            "group": int(opts["group"]),
-            "cover": int(opts["cover"]),
+            "group": int(evaluate(opts["group"], self.vars)),
+            "cover": int(evaluate(opts["cover"], self.vars)),
             "anchor": anchor_pair,
-            "rotate_with_father": bool(int(opts["rotate"])),
+            "rotate_with_father": bool(int(evaluate(opts["rotate"], self.vars))),
+            "ease": self.default_ease,
             "notes": [],
             "layers": {0: fresh_layer()},
+            "extended": {channel: [] for channel in EXTENDED_CHANNELS},
+            "ext_cursor": {channel: 0.0 for channel in EXTENDED_CHANNELS},
         }
         self.line_order.append(name)
         if name != "L0" or len(self.line_order) == 1:
@@ -212,17 +414,17 @@ class PhiLCompiler:
             key, raw = tokens[i], tokens[i + 1]
             value = raw.strip('"')
             if key == "bpm":
-                self.bpm = float(value)
+                self.bpm = evaluate(value, self.vars)
                 self.bpm_points = [(0.0, self.bpm)]
             elif key == "meter":
-                self.bar_beats = int(value)
+                self.bar_beats = int(evaluate(value, self.vars))
             elif key == "offset":
-                self.meta["offset"] = int(float(value))
+                self.meta["offset"] = int(evaluate(value, self.vars))
             elif key in ("name", "charter", "composer", "song", "level", "id",
                          "background", "illustration"):
                 self.meta[key] = value
             elif key in ("difficulty", "dif"):
-                self.meta["difficulty"] = int(value)
+                self.meta["difficulty"] = int(evaluate(value, self.vars))
             else:
                 raise PhiLError(f"@meta 不认识 {key}")
 
@@ -250,6 +452,90 @@ class PhiLCompiler:
                 seconds += span * 60.0 / bpm
         return seconds
 
+    def beat_at_seconds(self, seconds: float) -> float:
+        """beat_seconds 的逆：对着视频扒谱时按秒写时间头。"""
+        if seconds < 0:
+            raise PhiLError("@sec 不能是负数")
+        points = self.bpm_points
+        for idx, (start, bpm) in enumerate(points):
+            if idx + 1 >= len(points):
+                return start + seconds * bpm / 60.0
+            end = points[idx + 1][0]
+            span = (end - start) * 60.0 / bpm
+            if seconds <= span:
+                return start + seconds * bpm / 60.0
+            seconds -= span
+        return points[-1][0]
+
+    def copy_line(self, tokens: list[str]) -> None:
+        """@copy L0 as L1 mirror=1 dx=0.05 dy=0 dt=0
+
+        整条线连同事件、note 一起复制，可选镜像和位移，做对称布局省一半手工。
+        """
+        if len(tokens) < 3 or tokens[1] != "as":
+            raise PhiLError("@copy 要写成 @copy 源线 as 新线 [mirror=1 dx=.. dy=.. dt=..]")
+        source_name, dest_name = tokens[0], tokens[2]
+        if source_name not in self.lines:
+            raise PhiLError(f"@copy 找不到线 {source_name}")
+        if dest_name in self.lines:
+            raise PhiLError(f"@copy 的目标 {dest_name} 已经存在")
+
+        mirror, dx, dy, dt = False, 0.0, 0.0, 0.0
+        for token in tokens[3:]:
+            if "=" not in token:
+                raise PhiLError(f"@copy 的参数要写成 key=value，收到 {token!r}")
+            key, raw = token.split("=", 1)
+            value = evaluate(raw, self.vars)
+            if key == "mirror":
+                mirror = bool(int(value))
+            elif key == "dx":
+                dx = value
+            elif key == "dy":
+                dy = value
+            elif key == "dt":
+                dt = value
+            else:
+                raise PhiLError(f"@copy 不认识 {key}")
+
+        src = self.lines[source_name]
+        duplicate = _copy.deepcopy(src)
+        for layer in duplicate["layers"].values():
+            for key, events in layer["events"].items():
+                for ev in events:
+                    ev["startTime"] = beat_array(beat_value(ev["startTime"]) + dt)
+                    ev["endTime"] = beat_array(beat_value(ev["endTime"]) + dt)
+                    if key == "mx":
+                        ev["start"] = self._shift_x(ev["start"], mirror, dx)
+                        ev["end"] = self._shift_x(ev["end"], mirror, dx)
+                    elif key == "my":
+                        ev["start"] = self._shift_y(ev["start"], dy)
+                        ev["end"] = self._shift_y(ev["end"], dy)
+        for note in duplicate["notes"]:
+            note["positionX"] = self._shift_x(note["positionX"], mirror, dx)
+            note["yOffset"] = note["yOffset"] + dy * STAGE_H
+            note["startTime"] = beat_array(beat_value(note["startTime"]) + dt)
+            note["endTime"] = beat_array(beat_value(note["endTime"]) + dt)
+        for channel in EXTENDED_CHANNELS:
+            for ev in duplicate["extended"][channel]:
+                ev["startTime"] = beat_array(beat_value(ev["startTime"]) + dt)
+                ev["endTime"] = beat_array(beat_value(ev["endTime"]) + dt)
+
+        self.lines[dest_name] = duplicate
+        self.line_order.append(dest_name)
+        self.current_line = dest_name
+        self.current_layer = 0
+
+    @staticmethod
+    def _shift_x(value: float, mirror: bool, dx: float) -> float:
+        norm = value / STAGE_W + 0.5
+        if mirror:
+            norm = 1.0 - norm
+        return round(((norm + dx) - 0.5) * STAGE_W, 3)
+
+    @staticmethod
+    def _shift_y(value: float, dy: float) -> float:
+        return round(value + dy * STAGE_H, 3)
+
     def _active_layer(self, line: dict) -> dict:
         layers = line["layers"]
         if self.current_layer not in layers:
@@ -265,28 +551,101 @@ class PhiLCompiler:
 
     def place_notes(self, text: str, at_beat: float) -> None:
         line = self._ensure_line(self.current_line)
-        for chunk in text.split("/"):
-            chunk = chunk.strip()
-            if chunk:
-                self._add_note(line, chunk, at_beat)
+        consumed = 0.0
+        for chunk in split_top_level(text, "/"):
+            consumed = max(consumed, self._add_note(line, chunk, at_beat))
+        if self.grid:
+            self.current_beat = at_beat + (consumed or self.grid)
 
-    def _add_note(self, line: dict, token: str, at_beat: float) -> None:
-        match = NOTE_RE.match(token)
-        if not match:
-            raise PhiLError(f"看不懂的 note {token!r}")
-        key, positions, hold, flags, attr_text = match.groups()
-        note_type = NOTE_TYPES[key]
-        above = 2 if "'" in flags else 1
-        is_fake = 1 if "?" in flags else 0
-        duration = float(hold) if (hold and note_type == 2) else 0.0
-        attrs = parse_note_attrs(attr_text)
-        for piece in positions.split(","):
-            x = float(piece)
+    @staticmethod
+    def _split_head(token: str) -> tuple[str, str, str]:
+        """把 note 拆成 头部（键+位置+持续+标记）和后缀。括号里的空格留在头部里。"""
+        depth = 0
+        for index, ch in enumerate(token):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == " " and depth == 0:
+                return token[:index], " ", token[index + 1:]
+        return token, "", ""
+
+    def _scan_note(self, token: str) -> dict:
+        """note 拆成 键/位置/持续/标记/后缀。位置可以写 (表达式)，逗号分隔多个。
+
+        Q0.5           一个
+        Q(0.2+$i*0.03) 括号里算表达式
+        R0.5+2         停 2 拍
+        Q0.1->0.9 by8  8 个等距，按 @grid 往后排
+        """
+        seq = SEQ_RE.match(token)
+        if seq:
+            key, left, right, count, flags, attr_text = seq.groups()
+            start_x, end_x = evaluate(left, self.vars), evaluate(right, self.vars)
+            steps = int(count)
+            if steps < 2:
+                raise PhiLError(f"{token} 的 by 至少 2 个")
+            return {
+                "key": key, "flags": flags, "hold": None,
+                "positions": [start_x + (end_x - start_x) * n / (steps - 1) for n in range(steps)],
+                "attrs": parse_note_attrs(attr_text, self.vars),
+            }
+        head, _, attr_text = self._split_head(token)
+
+        key = head[:1]
+        if key not in NOTE_TYPES:
+            raise PhiLError(f"note 要以 Q/W/E/R 开头，收到 {head!r}")
+        body = head[1:]
+        flags = ""
+        while body and body[-1] in "'?":
+            flags = body[-1] + flags
+            body = body[:-1]
+
+        pieces: list[str] = []
+        hold: str | None = None
+        depth = 0
+        cut = 0
+        for index, ch in enumerate(body):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth < 0:
+                    raise PhiLError(f"{head} 的括号没配平")
+            elif depth == 0 and ch == "+":
+                pieces.append(body[cut:index])
+                hold = body[index + 1:]
+                cut = len(body)
+                break
+            elif depth == 0 and ch == ",":
+                pieces.append(body[cut:index])
+                cut = index + 1
+        if cut < len(body):
+            pieces.append(body[cut:])
+        positions = [piece for piece in pieces if piece.strip()]
+        if not positions:
+            raise PhiLError(f"{head} 没写位置")
+        return {
+            "key": key, "flags": flags, "hold": hold,
+            "positions": [evaluate(piece, self.vars) for piece in positions],
+            "attrs": parse_note_attrs(attr_text, self.vars),
+        }
+
+    def _add_note(self, line: dict, token: str, at_beat: float) -> float:
+        parsed = self._scan_note(token)
+        note_type = NOTE_TYPES[parsed["key"]]
+        above = 2 if "'" in parsed["flags"] else 1
+        is_fake = 1 if "?" in parsed["flags"] else 0
+        duration = evaluate(parsed["hold"], self.vars) if (parsed["hold"] and note_type == 2) else 0.0
+        attrs = parsed["attrs"]
+        step = self.grid if self.grid else 0.0
+        for order, x in enumerate(parsed["positions"]):
+            begin = at_beat + order * step
             note = {
                 "type": note_type,
                 "above": above,
-                "startTime": beat_array(at_beat),
-                "endTime": beat_array(at_beat + duration),
+                "startTime": beat_array(begin),
+                "endTime": beat_array(begin + duration),
                 "positionX": stage_x(x),
                 "isFake": is_fake,
                 "speed": attrs.get("f", 1.0),
@@ -297,7 +656,14 @@ class PhiLCompiler:
             }
             if "tint" in attrs:
                 note["tint"] = attrs["tint"]
+            if "tint_hit" in attrs:
+                note["tintHitEffects"] = attrs["tint_hit"]
+            if "hitsound" in attrs:
+                note["hitsound"] = attrs["hitsound"]
+            if abs(attrs.get("j", 1.0) - 1.0) > 1e-9:
+                note["judgeArea"] = attrs["j"]
             line["notes"].append(note)
+        return len(parsed["positions"]) * step if step else 0.0
 
     def add_event(self, head: str, tokens: list[str]) -> None:
         match = EVENT_RE.match(head)
@@ -306,36 +672,65 @@ class PhiLCompiler:
         line_name, channel = match.groups()
         line = self._ensure_line(line_name)
         layer = self._active_layer(line)
-        if len(tokens) < 4:
-            raise PhiLError(f"{head} 缺字段，至少要 起点 值 缓动 时长")
-        start_token = tokens[0]
-        values = [piece for token in tokens[1:-2] for piece in token.split(",") if piece]
-        easing_name = tokens[-2]
-        duration = float(tokens[-1])
+        if len(tokens) < 2:
+            raise PhiLError(f"{head} 至少要有 起点 值")
+
+        easing_name = line.get("ease") or self.default_ease
+        duration = 0.0
+        if len(tokens) >= 4 and tokens[-2] in EASING:
+            value_tokens, easing_name = tokens[1:-2], tokens[-2]
+            duration = evaluate(tokens[-1], self.vars)
+        elif len(tokens) == 3:
+            value_tokens = tokens[1:2]
+            duration = evaluate(tokens[2], self.vars)
+        else:
+            value_tokens = tokens[1:2]
         if easing_name not in EASING:
             raise PhiLError(f"缓动 {easing_name!r} 不在表里")
 
+        start_token = tokens[0]
         if REL_TIME_RE.match(start_token):
-            start_beat = layer["cursor"][channel] + float(REL_TIME_RE.match(start_token).group(1))
+            previous_end = line["ext_cursor"][channel] if channel in EXTENDED_CHANNELS else layer["cursor"][channel]
+            start_beat = previous_end + evaluate(REL_TIME_RE.match(start_token).group(1), self.vars)
         else:
-            start_beat = parse_time(start_token, self.bar_beats)
+            start_beat = parse_time(start_token, self.bar_beats, self.vars)
 
         if channel == "mv":
+            values = [piece for token in value_tokens for piece in token.split(",") if piece]
             if len(values) != 2:
                 raise PhiLError(f"{head} 需要 x,y 两个值")
-            x, y = (float(v) for v in values)
+            x, y = (evaluate(piece, self.vars) for piece in values)
             self._push_event(layer, "mx", start_beat, duration, stage_x(x), self._last_value(layer, "mx"), EASING[easing_name])
             self._push_event(layer, "my", start_beat, duration, stage_y(y), self._last_value(layer, "my"), EASING[easing_name])
             return
 
+        values = [piece for token in value_tokens for piece in token.split(",") if piece]
         if len(values) != 1:
             raise PhiLError(f"{head} 只要一个值")
-        target = float(values[0])
+        target = evaluate(values[0], self.vars)
         if channel == "mx":
             target = stage_x(target)
         elif channel == "my":
             target = stage_y(target)
+        elif channel == "sx" or channel == "sy":
+            self._push_extended(line, channel, start_beat, duration, target, EASING[easing_name])
+            return
         self._push_event(layer, channel, start_beat, duration, target, self._last_value(layer, channel), EASING[easing_name])
+
+    def _push_extended(self, line: dict, channel: str, start: float, duration: float,
+                       target: float, easing: int) -> None:
+        chain = line["extended"][channel]
+        previous = chain[-1]["end"] if chain else 1.0
+        if target <= 0:
+            raise PhiLError(f"{channel} 缩放要大于 0，给了 {target:g}")
+        chain.append({
+            "startTime": beat_array(start),
+            "endTime": beat_array(start + duration),
+            "start": round(previous, 4),
+            "end": round(target, 4),
+            "easingType": easing,
+        })
+        line["ext_cursor"][channel] = start + duration
 
     @staticmethod
     def _last_value(layer: dict, channel: str) -> float:
@@ -378,7 +773,10 @@ class PhiLCompiler:
                 event_layers.append(payload)
             for note in line["notes"]:
                 last_beat = max(last_beat, beat_value(note["endTime"]))
-            judge_lines.append({
+            for channel in EXTENDED_CHANNELS:
+                for ev in line["extended"][channel]:
+                    last_beat = max(last_beat, beat_value(ev["endTime"]))
+            record = {
                 "Group": line["group"],
                 "Name": name,
                 "Texture": "line.png",
@@ -386,11 +784,21 @@ class PhiLCompiler:
                 "eventLayers": event_layers,
                 "father": self._father_index(line["father"]),
                 "isCover": line["cover"],
+                "isGif": False,
+                "bpmfactor": 1.0,
                 "notes": line["notes"],
                 "numOfNotes": len(line["notes"]),
                 "zOrder": line["z"],
                 "rotateWithFather": line["rotate_with_father"],
-            })
+            }
+            extended = {}
+            for key, field in (("sx", "scaleXEvents"), ("sy", "scaleYEvents")):
+                chain = line["extended"][key]
+                if chain:
+                    extended[field] = self._finish_chain(chain)
+            if extended:
+                record["extended"] = extended
+            judge_lines.append(record)
         return {
             "BPMList": [{"bpm": round(bpm, 4), "startTime": beat_array(at)}
                         for at, bpm in self.bpm_points],
@@ -830,6 +1238,13 @@ def _note_token(note: dict) -> str:
     tint = note.get("tint") or note.get("color")
     if tint:
         token += " t" + ",".join(str(int(channel)) for channel in tint)
+    hitfx = note.get("tintHitEffects")
+    if hitfx:
+        token += " T" + ",".join(str(int(channel)) for channel in hitfx)
+    if abs(float(note.get("judgeArea", 1.0)) - 1.0) > 1e-6:
+        token += f" j{_short(note['judgeArea'])}"
+    if note.get("hitsound"):
+        token += f' h"{note["hitsound"]}"'
     return token
 
 
@@ -963,8 +1378,20 @@ def to_phil(chart: dict) -> str:
 
     for line_no, line in enumerate(lines):
         rows += _event_block(names[line_no], line.get("eventLayers") or [])
+        rows += _extended_rows(names[line_no], line)
         rows.append("")
     return "\n".join(rows).rstrip() + "\n"
+
+
+def _extended_rows(name: str, line: dict) -> list[str]:
+    """extended 是线级（不是层）的缩放通道，Phira 拿它缩短判定线。"""
+    rows: list[str] = []
+    for key, field in (("sx", "scaleXEvents"), ("sy", "scaleYEvents")):
+        for ev in (line.get("extended") or {}).get(field, []) or []:
+            if _is_pad(ev):
+                continue
+            rows.append(_event_row(name, key, ev))
+    return rows
 
 
 def _clip_channel(channel: str, events: list[dict], start: float, end: float) -> list[str]:
@@ -1121,6 +1548,48 @@ def expand_macro(row: str, macros: dict[str, tuple[list[str], list[str]]], depth
     return expanded
 
 
+def expand_repeats(rows: list[str], depth: int = 0) -> list[str]:
+    """rep N { ... } 在编译前铺开，这一层的计数叫 $i，往外依次 $j $k $l。
+
+    循环里可以有 layer { } 和嵌套 rep，花括号按层数配对。
+    """
+    if depth >= len(LOOP_VARS):
+        raise PhiLError("rep 最多套 4 层")
+    out: list[str] = []
+    idx = 0
+    while idx < len(rows):
+        row = rows[idx].strip()
+        match = REP_RE.match(row)
+        if not match:
+            out.append(rows[idx])
+            idx += 1
+            continue
+        count = int(match.group(1))
+        alias = match.group(2) or LOOP_VARS[depth]
+        body: list[str] = []
+        idx += 1
+        nested = 0
+        while idx < len(rows):
+            stripped = rows[idx].strip()
+            if stripped.endswith("{"):
+                nested += 1
+            elif stripped == "}":
+                if nested == 0:
+                    break
+                nested -= 1
+            elif "{" in stripped:
+                raise PhiLError(f"rep 里这行花括号看不懂：{stripped}")
+            body.append(rows[idx])
+            idx += 1
+        if idx >= len(rows):
+            raise PhiLError("rep 的 { 没闭合")
+        for step in range(count):
+            out.extend(expand_repeats(
+                [line.replace(f"${alias}", str(step)) for line in body], depth + 1))
+        idx += 1
+    return out
+
+
 def compile_source(source: str, base_dir: Path | None = None) -> dict:
     rows = strip_comments(source)
     rows, lib_macros = pull_imports(rows, base_dir or Path("."))
@@ -1135,10 +1604,15 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
     flat: list[str] = []
     for row in rows:
         flat.extend(expand_macro(row, macros))
+    flat = expand_repeats(flat)
 
     compiler = PhiLCompiler()
     for raw in flat:
         row = raw.strip()
+        assign = ASSIGN_RE.match(row)
+        if assign:
+            compiler.vars[assign.group(1)] = evaluate(assign.group(2), compiler.vars)
+            continue
         if row == "}":
             if compiler.current_layer == 0:
                 raise PhiLError("多了一个 }")
@@ -1153,7 +1627,8 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
             continue
         head = HEAD_RE.match(row)
         if head:
-            compiler.current_beat = parse_time(f"[{head.group(1)}:{head.group(2)}]", compiler.bar_beats)
+            compiler.current_beat = parse_time(
+                f"[{head.group(1)}:{head.group(2)}]", compiler.bar_beats, compiler.vars)
             tail = head.group(3).strip()
             if tail:
                 compiler.place_notes(tail, compiler.current_beat)
@@ -1177,8 +1652,34 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
                 at_match = BPM_AT_RE.match(" ".join(parts[1:]))
                 if not at_match:
                     raise PhiLError("@bpm 的变速点要写成 @at [小节:拍]")
-                at_beat = parse_time(f"[{at_match.group(1)}:{at_match.group(2)}]", compiler.bar_beats)
-            compiler.add_bpm(float(parts[0]), at_beat)
+                at_beat = parse_time(
+                    f"[{at_match.group(1)}:{at_match.group(2)}]", compiler.bar_beats, compiler.vars)
+            compiler.add_bpm(evaluate(parts[0], compiler.vars), at_beat)
+            continue
+        if row.startswith("@grid"):
+            value = row[len("@grid"):].strip()
+            compiler.grid = 0.0 if value in ("off", "0") else evaluate(value, compiler.vars)
+            if compiler.grid < 0:
+                raise PhiLError("@grid 不能是负数")
+            continue
+        if row.startswith("@sec"):
+            value = row[len("@sec"):].strip()
+            if not value:
+                raise PhiLError("@sec 后面要跟秒数")
+            if value.startswith("+"):
+                seconds = compiler.beat_seconds(compiler.current_beat) + evaluate(value[1:], compiler.vars)
+            else:
+                seconds = evaluate(value, compiler.vars)
+            compiler.current_beat = compiler.beat_at_seconds(seconds)
+            continue
+        if row.startswith("@ease"):
+            name = row[len("@ease"):].strip()
+            if name not in EASING:
+                raise PhiLError(f"缓动 {name!r} 不在表里")
+            compiler.default_ease = name
+            continue
+        if row.startswith("@copy"):
+            compiler.copy_line(row[len("@copy"):].split())
             continue
         if row.startswith("@line"):
             compiler._declare_line(row[len("@line"):].split())
@@ -1188,6 +1689,13 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
             if name not in compiler.lines:
                 raise PhiLError(f"@use 指向了未声明的线 {name}")
             compiler.current_line = name
+            continue
+        ease_line = re.match(r"^@(\w+)\.ease\s+(\S+)$", row)
+        if ease_line:
+            name, code = ease_line.groups()
+            if code not in EASING:
+                raise PhiLError(f"缓动 {code!r} 不在表里")
+            compiler._ensure_line(name)["ease"] = code
             continue
         if row.startswith("@"):
             parts = row.split()
@@ -1234,6 +1742,10 @@ def validate_chart(chart: dict) -> None:
                 for ev in events:
                     if beat_value(ev["endTime"]) < beat_value(ev["startTime"]) - 1e-9:
                         raise PhiLError(f"{line['Name']} 有一段事件结束得比开始还早")
+        for field in ("scaleXEvents", "scaleYEvents"):
+            for ev in (line.get("extended") or {}).get(field, []) or []:
+                if ev["end"] <= 0:
+                    raise PhiLError(f"{line['Name']} 的 {field} 缩放不能是 0 或负数")
         for note in line["notes"]:
             if note["type"] not in (1, 2, 3, 4):
                 raise PhiLError(f"{line['Name']} 里有类型 {note['type']} 的 note")
@@ -1365,6 +1877,29 @@ def _launch_edge_app(url: str) -> None:
     print(f"没找到 Edge，自己拿浏览器开 {url}")
 
 
+NEW_CHART_TEMPLATE = """@meta bpm {bpm} name "{name}" level "IN 10.0" difficulty 10
+@line L0 z=0
+@use L0
+
+[0:0]
+"""
+
+
+def _create_chart(state: dict, payload: dict) -> Path:
+    """编谱器的「新建」：写一份最小可编译的谱面，再把服务状态指过去。"""
+    name = str(payload.get("name") or "新谱").strip()
+    safe = re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "新谱"
+    bpm = float(payload.get("bpm") or 120)
+    if bpm <= 0:
+        raise PhiLError("BPM 要大于 0")
+    target = state["source"].parent / f"{safe}.phil"
+    if target.exists():
+        raise PhiLError(f"{target.name} 已经存在，换个名字")
+    target.write_text(NEW_CHART_TEMPLATE.format(bpm=_short(bpm), name=safe), encoding="utf-8")
+    state.update(_load_editor_source(target))
+    return target
+
+
 class EditorHandler(http.server.BaseHTTPRequestHandler):
     state: dict = {}
 
@@ -1400,6 +1935,14 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                                         self.state["source"].parent / "out",
                                         self.state.get("music"))
                 message = {"ok": True, "archive": str(archive)}
+            elif self.path.startswith("/new"):
+                target = _create_chart(self.state, payload)
+                chart = self.state["chart"]
+                message = {
+                    "ok": True, "chart": chart, "file": target.name,
+                    "lines": len(chart["judgeLineList"]),
+                    "notes": sum(len(item["notes"]) for item in chart["judgeLineList"]),
+                }
             else:
                 self.send_error(404)
                 return

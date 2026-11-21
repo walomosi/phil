@@ -3,8 +3,8 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from phil import (PhiLError, compile_source, easing_value, phira_package, slice_function,
-                  to_pec, to_phil, validate_chart, write_preview_html)
+from phil import (EASING, PhiLError, beat_value, compile_source, easing_value, phira_package,
+                  slice_function, to_pec, to_phil, validate_chart, write_preview_html)
 
 BASE = """
 @meta bpm 174 level 15 name "t"
@@ -411,6 +411,126 @@ class DecompileExtrasTest(unittest.TestCase):
         self.assertIn("layer 1 {", text)
         rebuilt = compile_source(text)
         self.assertEqual(len(rebuilt["judgeLineList"][0]["eventLayers"]), 2)
+
+
+class ExpressionTest(unittest.TestCase):
+    def test_variable_and_arithmetic(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n$x = 0.25\n[0:0]\n"
+            "Q($x + 0.25)\n")
+        self.assertEqual(chart["judgeLineList"][0]["notes"][0]["positionX"], 0.0)
+
+    def test_functions_inside_parens(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n[0:0]\nQ(0.5 + sin(pi/2)/100)\n")
+        self.assertAlmostEqual(chart["judgeLineList"][0]["notes"][0]["positionX"], 13.5)
+
+    def test_unknown_variable_is_reported(self):
+        with self.assertRaises(PhiLError):
+            compile_source("@meta bpm 120\n@line L0 z=0\n[0:0]\nQ$nope\n")
+
+
+class RepeatTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 120
+@line L0 z=0
+@grid 1/4
+rep 3 {
+  Q(0.1 + $i*0.3)
+}
+"""
+
+    def test_loop_repeats_and_advances(self):
+        chart = compile_source(self.SOURCE)
+        notes = chart["judgeLineList"][0]["notes"]
+        self.assertEqual(len(notes), 3)
+        self.assertAlmostEqual(beat_value(notes[2]["startTime"]), 0.5)
+
+    def test_nested_loops_use_outer_and_inner(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n@grid 1/4\n"
+            "rep 2 {\n  rep 2 {\n    Q(0.1 + $i*0.2 + $j*0.05)\n  }\n}\n")
+        self.assertEqual(len(chart["judgeLineList"][0]["notes"]), 4)
+        xs = [n["positionX"] for n in chart["judgeLineList"][0]["notes"]]
+        self.assertEqual(len(set(xs)), 4)
+
+    def test_unclosed_loop_is_rejected(self):
+        with self.assertRaises(PhiLError):
+            compile_source("@meta bpm 120\n@line L0 z=0\nrep 3 {\nQ0.5\n")
+
+
+class SequenceAndGridTest(unittest.TestCase):
+    def test_sequence_spreads_positions(self):
+        chart = compile_source("@meta bpm 120\n@line L0 z=0\n@grid 1/4\nQ0.1->0.9 by8\n")
+        notes = chart["judgeLineList"][0]["notes"]
+        self.assertEqual(len(notes), 8)
+        self.assertAlmostEqual(note_x(notes[0]), 0.1)
+        self.assertAlmostEqual(note_x(notes[-1]), 0.9)
+        self.assertAlmostEqual(beat_value(notes[1]["startTime"]), 0.25)
+
+    def test_seconds_header_converts_back(self):
+        chart = compile_source("@meta bpm 240\n@line L0 z=0\n@sec 2.5\nQ0.5\n")
+        self.assertAlmostEqual(beat_value(chart["judgeLineList"][0]["notes"][0]["startTime"]), 10.0)
+
+
+class CopyLineTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 120
+@line L0 z=0
+[0:0]
+Q0.2
+@L0.mx [0:0] 0.2 lin 0
+"""
+
+    def test_mirror_flips_x(self):
+        chart = compile_source(self.SOURCE + "@copy L0 as L1 mirror=1\n")
+        self.assertEqual(len(chart["judgeLineList"]), 2)
+        self.assertAlmostEqual(note_x(chart["judgeLineList"][1]["notes"][0]), 0.8)
+
+    def test_time_shift_moves_events_and_notes(self):
+        chart = compile_source(self.SOURCE + "@copy L0 as L1 dt=4\n")
+        line = chart["judgeLineList"][1]
+        self.assertAlmostEqual(beat_value(line["notes"][0]["startTime"]), 4.0)
+        self.assertAlmostEqual(beat_value(line["eventLayers"][0]["moveXEvents"][1]["startTime"]), 4.0)
+
+
+class ExtendedAndNoteFieldsTest(unittest.TestCase):
+    SOURCE = """
+@meta bpm 120
+@line L0 z=0
+[0:0]
+Q0.5 T255,0,0 j1.2 h"hit.wav"
+@L0.sx [0:0] 0.6 lin 0
+"""
+
+    def test_note_fields_land(self):
+        note = compile_source(self.SOURCE)["judgeLineList"][0]["notes"][0]
+        self.assertEqual(note["tintHitEffects"], [255, 0, 0])
+        self.assertEqual(note["judgeArea"], 1.2)
+        self.assertEqual(note["hitsound"], "hit.wav")
+
+    def test_scale_goes_to_extended(self):
+        line = compile_source(self.SOURCE)["judgeLineList"][0]
+        self.assertAlmostEqual(line["extended"]["scaleXEvents"][1]["end"], 0.6)
+
+    def test_new_fields_survive_decompile(self):
+        text = to_phil(compile_source(self.SOURCE))
+        self.assertIn('h"hit.wav"', text)
+        rebuilt = compile_source(text)
+        self.assertEqual(rebuilt["judgeLineList"][0]["notes"][0]["judgeArea"], 1.2)
+
+
+class DefaultEaseTest(unittest.TestCase):
+    def test_line_default_ease_is_used(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n@L0.ease oq\n"
+            "@L0.mx [0:0] 0.2 0\n@L0.mx +2 0.8 1\n")
+        chain = chart["judgeLineList"][0]["eventLayers"][0]["moveXEvents"]
+        self.assertEqual(chain[1]["easingType"], EASING["oq"])
+
+
+def note_x(note):
+    return round(note["positionX"] / 1350 + 0.5, 4)
 
 
 if __name__ == "__main__":

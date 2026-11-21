@@ -170,8 +170,10 @@ function drawNote(note, line, beat, scale) {
   const norX = Math.sin(rad), norY = Math.cos(rad);
   // 提前 4 拍落到线上，纯视觉比例，不影响编译结果
   const drop = Math.max(ahead, 0) * 90 * scale;
+  // yOffset 正数向上，再乘流速倍率——RPE 文档里写的就是这个口径
+  const lift = (note.yOffset || 0) * (note.speed || 1) * scale;
   const px = cx + dirX * note.positionX * scale + norX * -drop;
-  const py = cy + dirY * note.positionX * scale + norY * -drop;
+  const py = cy + dirY * note.positionX * scale + norY * -drop - lift;
 
   ctx.save();
   ctx.globalAlpha = (note.alpha / 255) * (note.isFake ? 0.45 : 1);

@@ -318,6 +318,8 @@
       ],
       "father": -1,
       "isCover": 1,
+      "isGif": false,
+      "bpmfactor": 1.0,
       "notes": [
         {
           "type": 1,
@@ -844,6 +846,8 @@
       ],
       "father": -1,
       "isCover": 1,
+      "isGif": false,
+      "bpmfactor": 1.0,
       "notes": [
         {
           "type": 4,
@@ -1144,6 +1148,8 @@
       ],
       "father": 1,
       "isCover": 1,
+      "isGif": false,
+      "bpmfactor": 1.0,
       "notes": [
         {
           "type": 1,

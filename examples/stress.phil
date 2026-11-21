@@ -1,0 +1,294 @@
+@meta bpm 220 level "AT 16.5" name "stress" charter "test" difficulty 16
+@ease io
+@line L0 z=0
+@line L1 z=1
+@line L2 z=2
+@line L3 z=3
+@line L4 z=4
+@line L5 z=5 father L0
+@line L6 z=6 father L0
+@line L7 z=7 father L0
+@line L8 z=8 father L0
+@line L9 z=9 father L0
+@line L10 z=10
+@line L11 z=11
+@line L12 z=12
+@line L13 z=13
+@line L14 z=14
+@line L15 z=15
+@line L16 z=16
+@line L17 z=17
+@line L18 z=18
+@line L19 z=19
+@bpm 200 @at [4:0]
+@bpm 240 @at [8:0]
+@bpm 220 @at [12:0]
+@L0.ease lin
+@L0.mv [0:0] 0.5,0.5 lin 0
+@L0.mv [0:2] 0.045,0.2 lin 4
+@L0.sp [0:0] 1 lin 0
+@L0.al [0:0] 255 lin 0
+@L0.rot [0:0] 0 lin 0
+@L0.rot [1:0] 30 oc 3
+@L1.ease o
+@L1.mv [0:0] 0.5,0.5 lin 0
+@L1.mv [0:2] 0.091,0.2 o 4
+@L1.sp [0:0] 1 lin 0
+@L1.al [0:0] 255 lin 0
+@L1.rot [0:0] 0 lin 0
+@L1.rot [1:0] 42 ic 3
+@L2.ease i
+@L2.mv [0:0] 0.5,0.5 lin 0
+@L2.mv [0:2] 0.136,0.2 i 4
+@L2.sp [0:0] 1 lin 0
+@L2.al [0:0] 255 lin 0
+@L2.rot [0:0] 0 lin 0
+@L2.rot [1:0] 54 oqt 3
+@L3.ease oq
+@L3.mv [0:0] 0.5,0.5 lin 0
+@L3.mv [0:2] 0.182,0.2 oq 4
+@L3.sp [0:0] 1 lin 0
+@L3.al [0:0] 255 lin 0
+@L3.rot [0:0] 0 lin 0
+@L3.rot [1:0] 66 iqt 3
+@L4.ease iq
+@L4.mv [0:0] 0.5,0.5 lin 0
+@L4.mv [0:2] 0.227,0.2 iq 4
+@L4.sp [0:0] 1 lin 0
+@L4.al [0:0] 255 lin 0
+@L4.rot [0:0] 0 lin 0
+@L4.rot [1:0] 78 ioc 3
+@L5.ease ios
+@L5.mv [0:0] 0.5,0.5 lin 0
+@L5.mv [0:2] 0.273,0.2 ios 4
+@L5.sp [0:0] 1 lin 0
+@L5.al [0:0] 255 lin 0
+@L5.rot [0:0] 0 lin 0
+@L5.rot [1:0] 90 ioqt 3
+@L6.ease ioq
+@L6.mv [0:0] 0.5,0.5 lin 0
+@L6.mv [0:2] 0.318,0.2 ioq 4
+@L6.sp [0:0] 1 lin 0
+@L6.al [0:0] 255 lin 0
+@L6.rot [0:0] 0 lin 0
+@L6.rot [1:0] 102 oq5 3
+@L7.ease oc
+@L7.mv [0:0] 0.5,0.5 lin 0
+@L7.mv [0:2] 0.364,0.2 oc 4
+@L7.sp [0:0] 1 lin 0
+@L7.al [0:0] 255 lin 0
+@L7.rot [0:0] 0 lin 0
+@L7.rot [1:0] 114 iq5 3
+@L8.ease ic
+@L8.mv [0:0] 0.5,0.5 lin 0
+@L8.mv [0:2] 0.409,0.2 ic 4
+@L8.sp [0:0] 1 lin 0
+@L8.al [0:0] 255 lin 0
+@L8.rot [0:0] 0 lin 0
+@L8.rot [1:0] 126 oe 3
+@L9.ease oqt
+@L9.mv [0:0] 0.5,0.5 lin 0
+@L9.mv [0:2] 0.455,0.2 oqt 4
+@L9.sp [0:0] 1 lin 0
+@L9.al [0:0] 255 lin 0
+@L9.rot [0:0] 0 lin 0
+@L9.rot [1:0] 138 ie 3
+@L10.ease iqt
+@L10.mv [0:0] 0.5,0.5 lin 0
+@L10.mv [0:2] 0.500,0.2 iqt 4
+@L10.sp [0:0] 1 lin 0
+@L10.al [0:0] 255 lin 0
+@L10.rot [0:0] 0 lin 0
+@L10.rot [1:0] 150 ocir 3
+@L11.ease ioc
+@L11.mv [0:0] 0.5,0.5 lin 0
+@L11.mv [0:2] 0.545,0.2 ioc 4
+@L11.sp [0:0] 1 lin 0
+@L11.al [0:0] 255 lin 0
+@L11.rot [0:0] 0 lin 0
+@L11.rot [1:0] 162 icir 3
+@L12.ease ioqt
+@L12.mv [0:0] 0.5,0.5 lin 0
+@L12.mv [0:2] 0.591,0.2 ioqt 4
+@L12.sp [0:0] 1 lin 0
+@L12.al [0:0] 255 lin 0
+@L12.rot [0:0] 0 lin 0
+@L12.rot [1:0] 174 ob 3
+@L13.ease oq5
+@L13.mv [0:0] 0.5,0.5 lin 0
+@L13.mv [0:2] 0.636,0.2 oq5 4
+@L13.sp [0:0] 1 lin 0
+@L13.al [0:0] 255 lin 0
+@L13.rot [0:0] 0 lin 0
+@L13.rot [1:0] 186 ib 3
+@L14.ease iq5
+@L14.mv [0:0] 0.5,0.5 lin 0
+@L14.mv [0:2] 0.682,0.2 iq5 4
+@L14.sp [0:0] 1 lin 0
+@L14.al [0:0] 255 lin 0
+@L14.rot [0:0] 0 lin 0
+@L14.rot [1:0] 198 iocir 3
+@L15.ease oe
+@L15.mv [0:0] 0.5,0.5 lin 0
+@L15.mv [0:2] 0.727,0.2 oe 4
+@L15.sp [0:0] 1 lin 0
+@L15.al [0:0] 255 lin 0
+@L15.rot [0:0] 0 lin 0
+@L15.rot [1:0] 210 iob 3
+@L16.ease ie
+@L16.mv [0:0] 0.5,0.5 lin 0
+@L16.mv [0:2] 0.773,0.2 ie 4
+@L16.sp [0:0] 1 lin 0
+@L16.al [0:0] 255 lin 0
+@L16.rot [0:0] 0 lin 0
+@L16.rot [1:0] 222 oel 3
+@L17.ease ocir
+@L17.mv [0:0] 0.5,0.5 lin 0
+@L17.mv [0:2] 0.818,0.2 ocir 4
+@L17.sp [0:0] 1 lin 0
+@L17.al [0:0] 255 lin 0
+@L17.rot [0:0] 0 lin 0
+@L17.rot [1:0] 234 iel 3
+@L18.ease icir
+@L18.mv [0:0] 0.5,0.5 lin 0
+@L18.mv [0:2] 0.864,0.2 icir 4
+@L18.sp [0:0] 1 lin 0
+@L18.al [0:0] 255 lin 0
+@L18.rot [0:0] 0 lin 0
+@L18.rot [1:0] 246 obn 3
+@L19.ease ob
+@L19.mv [0:0] 0.5,0.5 lin 0
+@L19.mv [0:2] 0.909,0.2 ob 4
+@L19.sp [0:0] 1 lin 0
+@L19.al [0:0] 255 lin 0
+@L19.rot [0:0] 0 lin 0
+@L19.rot [1:0] 258 ibn 3
+@L0.sx [0:0] 1 lin 0
+@L0.sx +4 0.6 lin 4
+@L1.sx [0:0] 1 lin 0
+@L1.sx +4 0.6 lin 4
+@L2.sx [0:0] 1 lin 0
+@L2.sx +4 0.6 lin 4
+@copy L0 as L20 mirror=1 dx=0.03 dt=2
+@use L0
+[0:0]
+@grid 1/16
+rep 32 {
+  Q(0.06 + $i * 0.027)
+}
+Q0.1->0.9 by8
+@use L1
+[1:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L2
+[2:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L3
+[3:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L4
+[4:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L5
+[5:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L6
+[6:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L7
+[7:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L8
+[8:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L9
+[9:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L10
+[10:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L11
+[11:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L12
+[12:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L13
+[13:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L14
+[14:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L15
+[15:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L16
+[16:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L17
+[17:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L18
+[18:0]
+@grid 1/16
+rep 40 {
+  Q(0.06 + $i * 0.0215 + sin($i / 6) * 0.02)
+}
+@use L19
+[19:0]
+@grid 1/16
+rep 16 {
+  E(0.1 + $i * 0.05) v(3 + $i / 8)
+}
+R0.9+1'? v3 y20 a200 s0.9 t255,120,120
