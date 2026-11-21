@@ -21,7 +21,11 @@
   <input type="range" id="seek" min="0" max="1" step="0.001" value="0">
   <span id="time">0.00 / 0.00</span>
   <span class="hint" id="range">Shift 拖时间轴选段</span>
-  <button id="copycut">复制 slice 命令</button>
+  <label>线 <select id="pline"></select></label>
+  <label><input type="checkbox" id="withnotes"> 带 note</label>
+  <input id="fname" size="6" value="cut" title="函数名">
+  <button id="savecut">存进函数库</button>
+  <button id="copycode">复制代码</button>
   <span class="hint" id="status">拖 json 进来，或者点左边选文件</span>
 </header>
 <canvas id="stage"></canvas>
@@ -285,6 +289,14 @@ function loadChart(data, name, startBeat = 0) {
   }
   chart = data;
   chartEndBeat = chartDuration();
+  const linePick = document.getElementById('pline');
+  linePick.innerHTML = '';
+  chart.judgeLineList.forEach((item, idx) => {
+    const option = document.createElement('option');
+    option.value = String(idx);
+    option.textContent = `${item.Name || 'L' + idx}（${item.notes.length}）`;
+    linePick.appendChild(option);
+  });
   seek.value = chartEndBeat ? String(Math.min(Math.max(startBeat, 0) / chartEndBeat, 1)) : '0';
   selection = null;
   refreshRange();
@@ -369,19 +381,173 @@ window.addEventListener('pointerup', () => {
   if (picking) picking = false;
 });
 
-document.getElementById('copycut').addEventListener('click', async () => {
-  if (!selection) {
+// 编号到代号。io 和 ios 都是 6，取先出现的那个
+const EASING_NAMES = {
+  1: 'lin', 2: 'o', 3: 'i', 4: 'oq', 5: 'iq', 6: 'io', 7: 'ioq', 8: 'oc', 9: 'ic', 10: 'oqt',
+  11: 'iqt', 12: 'ioc', 13: 'ioqt', 14: 'oq5', 15: 'iq5', 16: 'oe', 17: 'ie', 18: 'ocir',
+  19: 'icir', 20: 'ob', 21: 'ib', 22: 'iocir', 23: 'iob', 24: 'oel', 25: 'iel', 26: 'obn',
+  27: 'ibn', 28: 'iobn', 29: 'ioel',
+};
+const CHANNEL_FIELDS = [
+  ['mx', 'moveXEvents'], ['my', 'moveYEvents'], ['rot', 'rotateEvents'],
+  ['al', 'alphaEvents'], ['sp', 'speedEvents'],
+];
+
+function fmt(value) {
+  const text = String(Number(value.toFixed(4)));
+  return text === '-0' ? '0' : text;
+}
+
+function beatStr(beat) {
+  const bar = Math.floor(beat / 4 + 1e-9);
+  return `[${bar}:${fmt(beat - bar * 4)}]`;
+}
+
+function isPad(ev) {
+  const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+  if (t0 <= -999999 || t1 >= 99999) return true;
+  return ev.easingType === 1 && Math.abs(ev.end - ev.start) < 1e-9 && t1 - t0 > 1e-6;
+}
+
+function valueAt(ev, beat) {
+  const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+  if (beat <= t0 || t1 - t0 < 1e-9) return ev.start;
+  if (beat >= t1) return ev.end;
+  const p = (beat - t0) / (t1 - t0);
+  return ev.start + (ev.end - ev.start) * easingValue(ev.easingType, p);
+}
+
+function channelValue(channel, value) {
+  if (channel === 'mx') return fmt(value / STAGE_W + 0.5);
+  if (channel === 'my') return fmt(value / STAGE_H + 0.5);
+  return fmt(value);
+}
+
+function clipChannel(channel, events, start, end) {
+  const rows = [`@$l.${channel} $t ${channelValue(channel, sampleEvents(events, start, 0))} lin 0`];
+  let cursor = start;
+  for (const ev of events) {
+    if (isPad(ev)) continue;
+    const t0 = beatValue(ev.startTime), t1 = beatValue(ev.endTime);
+    if (t1 <= start + 1e-9) continue;
+    if (t0 >= end - 1e-9) break;
+    const code = EASING_NAMES[ev.easingType] || 'lin';
+    if (t1 - t0 < 1e-9) {
+      rows.push(`@$l.${channel} +${fmt(t0 - cursor)} ${channelValue(channel, ev.end)} ${code} 0`);
+      cursor = t0;
+      continue;
+    }
+    const lo = Math.max(t0, start), hi = Math.min(t1, end);
+    if (hi - lo < 1e-9) continue;
+    rows.push(`@$l.${channel} +${fmt(lo - cursor)} ${channelValue(channel, valueAt(ev, hi))} ${code} ${fmt(hi - lo)}`);
+    cursor = hi;
+  }
+  return rows;
+}
+
+function noteToken(note) {
+  const keys = { 1: 'Q', 4: 'W', 3: 'E', 2: 'R' };
+  let token = keys[note.type] + fmt(note.positionX / STAGE_W + 0.5);
+  if (note.type === 2) token += '+' + fmt(beatValue(note.endTime) - beatValue(note.startTime));
+  if (note.above === 2) token += "'";
+  if (note.isFake) token += '?';
+  if (Math.abs(note.visibleTime - 999999) > 1e-6) token += ' v' + fmt(note.visibleTime);
+  if (Math.abs(note.yOffset) > 1e-6) token += ' y' + fmt(note.yOffset);
+  if (note.alpha !== 255) token += ' a' + note.alpha;
+  if (Math.abs(note.size - 1) > 1e-6) token += ' s' + fmt(note.size);
+  return token;
+}
+
+function noteBlock(notes) {
+  const groups = new Map();
+  for (const note of notes) {
+    const beat = Math.round(beatValue(note.startTime) * 1e6) / 1e6;
+    if (!groups.has(beat)) groups.set(beat, []);
+    groups.get(beat).push(note);
+  }
+  const rows = [];
+  for (const beat of [...groups.keys()].sort((a, b) => a - b)) {
+    rows.push(beatStr(beat));
+    rows.push(groups.get(beat).sort((a, b) => a.positionX - b.positionX).map(noteToken).join(' / '));
+  }
+  return rows;
+}
+
+function buildSlice(name, lineIndex, start, end, withNotes) {
+  const line = chart.judgeLineList[lineIndex];
+  const layer = (line.eventLayers && line.eventLayers[0]) || {};
+  const body = [];
+  for (const [channel, field] of CHANNEL_FIELDS) {
+    const events = layer[field] || [];
+    if (events.length) body.push(...clipChannel(channel, events, start, end));
+  }
+  const out = [
+    `# 从 ${loadedName} 抠出来的 ${fmt(start)}~${fmt(end)} 拍`,
+    `she:(${name} l t) {`,
+    ...body.map((row) => '  ' + row),
+    '}',
+  ];
+  if (withNotes) {
+    const kept = line.notes.filter((n) => beatValue(n.startTime) >= start - 1e-9 && beatValue(n.startTime) < end - 1e-9);
+    out.push('', '# note 段按原谱拍写死，搬到别的谱要自己挪', '@use ' + (line.Name || 'L' + lineIndex), ...noteBlock(kept));
+  }
+  return out.join('\n') + '\n';
+}
+
+function functionText() {
+  if (!chart || !selection) return null;
+  const lo = Math.min(selection.a, selection.b);
+  const hi = Math.max(selection.a, selection.b);
+  if (hi - lo < 1e-6) return null;
+  const name = document.getElementById('fname').value.trim() || 'cut';
+  const index = Number(document.getElementById('pline').value) || 0;
+  return buildSlice(name, index, lo, hi, document.getElementById('withnotes').checked);
+}
+
+document.getElementById('savecut').addEventListener('click', async () => {
+  const text = functionText();
+  if (!text) {
     statusLabel.textContent = '先 Shift 拖一段出来';
     return;
   }
-  const lo = Math.min(selection.a, selection.b);
-  const hi = Math.max(selection.a, selection.b);
-  const cmd = `python phil.py slice ${loadedName} --beats ${lo.toFixed(2)}:${hi.toFixed(2)} --name cut -o lib/cut.phil`;
+  const fileName = (document.getElementById('fname').value.trim() || 'cut') + '.phil';
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [{ description: 'PhiL 函数库', accept: { 'text/plain': ['.phil'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+      statusLabel.textContent = `已写入 ${handle.name}，谱面里 @import 它就能调`;
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      statusLabel.textContent = '写盘被拒：' + err.message;
+      return;
+    }
+  }
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(link.href);
+  statusLabel.textContent = `这个浏览器不让直接写盘，已下载 ${fileName}，丢进 lib/ 就行`;
+});
+
+document.getElementById('copycode').addEventListener('click', async () => {
+  const text = functionText();
+  if (!text) {
+    statusLabel.textContent = '先 Shift 拖一段出来';
+    return;
+  }
   try {
-    await navigator.clipboard.writeText(cmd);
-    statusLabel.textContent = '命令复制好了：' + cmd;
+    await navigator.clipboard.writeText(text);
+    statusLabel.textContent = '函数代码复制好了';
   } catch (err) {
-    statusLabel.textContent = '复制失败，手动抄：' + cmd;
+    statusLabel.textContent = '复制失败：' + err.message;
   }
 });
 
