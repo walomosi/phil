@@ -8,3 +8,5 @@ __pycache__/
 !examples/fun.pec
 *.preview.html
 *.cut.phil
+out/
+examples/out/

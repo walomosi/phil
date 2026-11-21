@@ -16,11 +16,13 @@
     "id": "phil",
     "song": "base.mp3",
     "background": "background.png",
+    "illustration": "",
     "composer": "me",
     "charter": "you",
-    "level": "12"
+    "level": "12",
+    "difficulty": 0
   },
-  "chartTime": 0.0,
+  "chartTime": 12.0,
   "judgeLineGroup": [],
   "judgeLineList": [
     {
@@ -751,7 +753,7 @@
         }
       ],
       "father": -1,
-      "isCover": 0,
+      "isCover": 1,
       "notes": [
         {
           "type": 1,
@@ -1889,7 +1891,8 @@
         }
       ],
       "numOfNotes": 54,
-      "zOrder": 0
+      "zOrder": 0,
+      "rotateWithFather": true
     },
     {
       "Group": 0,
@@ -2573,7 +2576,7 @@
         }
       ],
       "father": -1,
-      "isCover": 0,
+      "isCover": 1,
       "notes": [
         {
           "type": 1,
@@ -2682,7 +2685,8 @@
         }
       ],
       "numOfNotes": 5,
-      "zOrder": 5
+      "zOrder": 5,
+      "rotateWithFather": true
     },
     {
       "Group": 0,
@@ -3156,7 +3160,7 @@
         }
       ],
       "father": -1,
-      "isCover": 0,
+      "isCover": 1,
       "notes": [
         {
           "type": 1,
@@ -3244,7 +3248,8 @@
         }
       ],
       "numOfNotes": 4,
-      "zOrder": 10
+      "zOrder": 10,
+      "rotateWithFather": true
     },
     {
       "Group": 0,
@@ -3370,7 +3375,7 @@
         }
       ],
       "father": 0,
-      "isCover": 0,
+      "isCover": 1,
       "notes": [
         {
           "type": 4,
@@ -3395,7 +3400,8 @@
         }
       ],
       "numOfNotes": 1,
-      "zOrder": 15
+      "zOrder": 15,
+      "rotateWithFather": true
     }
   ],
   "timeTags": [],
