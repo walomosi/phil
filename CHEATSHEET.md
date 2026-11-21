@@ -63,8 +63,9 @@ RPE 的舞台是 1350×900，原点在正中。
 | `Q0.5 / E0.2'? y30` | note，`/` 分隔同拍多个 |
 | `@L0.mv [0:0] 0.5,0.5 lin 0` | 事件：起点 值 缓动 时长 |
 | `@L0.al +0.5 0 io 0.2` | 起点用 `+n` 接上一个事件 |
-| `she:(name a b) { ... }` | 定义函数 |
+| `she:(name a b) { ... }` | 定义函数，只在本谱面有效 |
 | `she:(name x y)` | 调用函数 |
+| `@import ../lib/std.phil` | 引入函数库，只把函数带进来 |
 
 `@meta` 认识的键：`bpm`、`meter`、`offset`、`level`、`name`、`charter`、`composer`、`song`、`id`。别的键直接报错，不静默丢。
 
@@ -172,10 +173,46 @@ obn 26   ibn 27  iobn 28 ioel 29
 
 `o` 是减速（out），`i` 是加速（in），`io` 两头缓。这是 RPE 的命名，不是 CSS 那套。最后两个数字是时长（拍），不是毫秒。
 
-## 八、已知限制
+## 八、函数库、反编译、片段
+
+**库**：`lib/*.phil` 里只能写 `she:(...)` 和 `@import`，写别的直接报错。谱面头部 `@import ../lib/std.phil`（路径相对谱面文件），库之间可互引，循环会被跳过。
+
+```phil
+@import ../lib/std.phil
+
+she:(blink L1 [2:0])      # 用库里的
+she:(blink l t) { ... }   # 本谱面同名定义，覆盖库版本
+```
+
+本地同名覆盖库，编译时打一行 `本谱面覆盖了库函数：blink`。没有覆盖时，谱面里的 `she:` 只活这一次编译，不会写回库。
+
+**反编译**：`phil decompile chart.json -o chart.phil`。出来的是结构等价骨架——note、五通道事件、线的 z 和 father 都在，宏和注释没了，事件会被拆到具体数值，原来是 `she:(shake L0)` 的地方现在是一串 `@L0.my ...`。
+
+**片段**：`phil slice chart.json --beats 8:16 --name cut -o lib/cut.phil`，按拍区间抠一段事件，线名和时间参数化：
+
+```phil
+she:(cut l t) {
+  @$l.mv $t 0.5 lin 0
+  @$l.my +0 0.18 io 4
+}
+```
+
+只抠事件。note 依赖 `@use` 的当前线状态，塞进函数会污染调用方，要 note 得加 `--notes`，导出来的 note 段时间按原谱拍写死。
+
+**预览集成**：
+
+```
+phil build x.phil --preview   # 出一份 x.preview.html，json 内联，双击就开
+phil build x.phil --serve     # 起 8123，json 一变页面自己刷
+```
+
+`--preview` 的 html 不依赖 http 服务；`--serve` 才走 fetch，所以能自动刷新。
+
+## 九、已知限制
 
 - 一个文件里线名只能定义一次，重名报错。
 - 函数参数不能带引号也不能带空格，`she:(f "a b")` 不支持。
 - Hold 的 `+n` 是拍数，不是秒，BPM 变了长度跟着拍走。
 - `attachUI`、note 染色、贝塞尔缓动没进语法，输出用默认值。
 - PEC 最多 30 条线，XY 只有一条同步缓动，offset 不补 175 毫秒。
+- 反编译只能还原结构，宏和注释回不来；切片只保证事件，note 时间锁在原谱拍上。

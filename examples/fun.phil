@@ -1,4 +1,6 @@
-# 随手写的 24 拍小谱，主要看判定线转起来的样子
+# 随手写的 28 拍小谱，主要看判定线转起来的样子。函数走 lib/std.phil
+
+@import ../lib/std.phil
 
 @meta bpm 150 offset 0 level 12 name "随便写" charter "you" composer "me" song "base.mp3"
 
@@ -173,11 +175,6 @@ W0.5
 @L2.mv  [6:0] 0.5,0.2 oe 2
 @L2.mv  [7:0] 0.5,0.9 oq 2
 
-she:(blink l t) {
-  @$l.al $t 160 io 0.1
-  @$l.al +0.1 0 lin 0.1
-  @$l.al +0.1 255 lin 0.1
-}
-
+# 下面两下闪白用的是库里的 blink，本谱面没再自己定义
 she:(blink L1 [2:0])
 she:(blink L3 [4:0])

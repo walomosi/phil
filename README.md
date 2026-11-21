@@ -28,8 +28,14 @@ R0.2+2
 python phil.py build examples/demo.phil          # 生成 examples/demo.json
 python phil.py build x.phil -o out/chart.json    # 指定输出
 python phil.py build x.phil --check              # 只编译不落盘
+python phil.py build x.phil --preview            # 顺带出一份双击就能看的 html
+python phil.py build x.phil --serve --port 8123  # 起服务，改完自动刷新
 python phil.py pec examples/demo.phil            # 另出 examples/demo.pec
+python phil.py decompile chart.json -o chart.phil # json 反推成文本
+python phil.py slice chart.json --beats 8:16 --name cut -o lib/cut.phil
 ```
+
+函数库放在 `lib/`，谱面用 `@import ../lib/std.phil` 引。库里只能写 `she:(...)`，写 note 或判定线直接报错；本谱面同名定义会覆盖库版本。
 
 只依赖 Python 3 标准库，没有第三方包。编译器不联网，不读环境变量。
 

@@ -6,3 +6,5 @@ __pycache__/
 *.pec
 !examples/demo.pec
 !examples/fun.pec
+*.preview.html
+*.cut.phil
