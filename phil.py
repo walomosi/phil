@@ -635,15 +635,15 @@ def to_pec(chart: dict) -> str:
         raise PhiLError(f"PEC 最多 {PEC_MAX_LINES} 条判定线，这份有 {len(lines)} 条")
     rows = [str(int(chart["META"].get("offset", 0)))]
     rows.append(f"bp 0.000 {_num(chart['BPMList'][0]['bpm'])}")
-    for index, line in enumerate(lines):
+    for line_no, line in enumerate(lines):
         layer = _layer0(line)
-        rows += _pec_anchor_rows(index, layer)
-        rows += _pec_move_rows(index, layer.get("moveXEvents", []), layer.get("moveYEvents", []))
-        rows += _pec_rotate_rows(index, layer.get("rotateEvents", []))
-        rows += _pec_alpha_rows(index, layer.get("alphaEvents", []))
-        rows += _pec_speed_rows(index, layer.get("speedEvents", []))
-    for index, line in enumerate(lines):
-        rows += _pec_note_rows(index, line["notes"])
+        rows += _pec_anchor_rows(line_no, layer)
+        rows += _pec_move_rows(line_no, layer.get("moveXEvents", []), layer.get("moveYEvents", []))
+        rows += _pec_rotate_rows(line_no, layer.get("rotateEvents", []))
+        rows += _pec_alpha_rows(line_no, layer.get("alphaEvents", []))
+        rows += _pec_speed_rows(line_no, layer.get("speedEvents", []))
+    for line_no, line in enumerate(lines):
+        rows += _pec_note_rows(line_no, line["notes"])
     return "\n".join(rows) + "\n"
 
 
@@ -693,9 +693,9 @@ def _line_names(lines: list[dict]) -> list[str]:
     """json 里的 Name 什么都能写，但 @线名 只吃 \\w+，不合格就退回 L0、L1。"""
     used: set[str] = set()
     names: list[str] = []
-    for index, line in enumerate(lines):
+    for line_no, line in enumerate(lines):
         raw = str(line.get("Name") or "")
-        name = raw if re.fullmatch(r"\w+", raw) and raw not in used else f"L{index}"
+        name = raw if re.fullmatch(r"\w+", raw) and raw not in used else f"L{line_no}"
         used.add(name)
         names.append(name)
     return names
@@ -791,23 +791,23 @@ def to_phil(chart: dict) -> str:
         head += f' {key} "{value}"' if isinstance(value, str) else f" {key} {value}"
     rows += [head, ""]
 
-    for index, line in enumerate(lines):
-        decl = f"@line {names[index]} z {line.get('zOrder', 0)}"
+    for line_no, line in enumerate(lines):
+        decl = f"@line {names[line_no]} z {line.get('zOrder', 0)}"
         father = line.get("father", -1)
         if isinstance(father, int) and 0 <= father < len(names):
             decl += f" father {names[father]}"
         rows.append(decl)
     rows.append("")
 
-    for index, line in enumerate(lines):
+    for line_no, line in enumerate(lines):
         if not line["notes"]:
             continue
-        rows.append(f"@use {names[index]}")
+        rows.append(f"@use {names[line_no]}")
         rows += _note_block(line["notes"])
         rows.append("")
 
-    for index, line in enumerate(lines):
-        rows += _event_block(names[index], line.get("eventLayers") or [])
+    for line_no, line in enumerate(lines):
+        rows += _event_block(names[line_no], line.get("eventLayers") or [])
         rows.append("")
     return "\n".join(rows).rstrip() + "\n"
 
