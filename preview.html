@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>PhiL 预览器</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #101014; color: #d8d8de; font: 14px/1.5 "Microsoft YaHei", sans-serif; }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 14px; background: #1a1a20; border-bottom: 1px solid #2c2c36; flex-wrap: wrap; }
+  header label { display: flex; gap: 6px; align-items: center; }
+  #stage { display: block; width: 100%; height: calc(100vh - 62px); }
+  #time { font-variant-numeric: tabular-nums; color: #8fd3ff; min-width: 90px; }
+  input[type=range] { flex: 1; min-width: 200px; }
+  .hint { color: #77777f; }
+</style>
+</head>
+<body>
+<header>
+  <label>谱面 <input type="file" id="file" accept=".json"></label>
+  <button id="play">播放</button>
+  <input type="range" id="seek" min="0" max="1" step="0.001" value="0">
+  <span id="time">0.00 / 0.00</span>
+  <span class="hint" id="status">拖 json 进来，或者点左边选文件</span>
+</header>
+<canvas id="stage"></canvas>
+<script>
+const STAGE_W = 1350, STAGE_H = 900;
+const NOTE_COLOR = { 1: '#49b6ff', 2: '#ffd75e', 3: '#ff5f74', 4: '#ffd75e' };
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const seek = document.getElementById('seek');
+const timeLabel = document.getElementById('time');
+const statusLabel = document.getElementById('status');
+window.addEventListener('error', (e) => { statusLabel.textContent = 'JS 错误：' + e.message; });
+window.addEventListener('unhandledrejection', (e) => {
+  statusLabel.textContent = 'Promise 失败：' + (e.reason && e.reason.message || e.reason);
+});
+
+let chart = null;
+let chartEndBeat = 0;
+let playing = false;
+let lastFrame = 0;
+
+function beatValue(arr) { return arr[0] + arr[1] / arr[2]; }
+
+// 和 phil.py 里那套编号一致；PEC 导出用同一个函数，这边只负责画
+function easingValue(kind, t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const s = Math.sin, c = Math.cos, PI = Math.PI;
+  switch (kind) {
+    case 1: return t;
+    case 2: return s(t * PI / 2);
+    case 3: return 1 - c(t * PI / 2);
+    case 4: return 1 - (1 - t) ** 2;
+    case 5: return t ** 2;
+    case 6: return (1 - c(PI * t)) / 2;
+    case 7: return t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2;
+    case 8: return 1 - (1 - t) ** 3;
+    case 9: return t ** 3;
+    case 10: return 1 - (1 - t) ** 4;
+    case 11: return t ** 4;
+    case 12: return t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3;
+    case 13: return t < 0.5 ? 8 * t ** 4 : 1 - 8 * (1 - t) ** 4;
+    case 14: return 1 - (1 - t) ** 5;
+    case 15: return t ** 5;
+    case 16: return 1 - 2 ** (-10 * t);
+    case 17: return 2 ** (10 * (t - 1));
+    case 18: return Math.sqrt(1 - (t - 1) ** 2);
+    case 19: return 1 - Math.sqrt(1 - t * t);
+    case 20: return 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+    case 21: return 2.70158 * t ** 3 - 1.70158 * t ** 2;
+    case 22: return t < 0.5 ? (1 - Math.sqrt(1 - (2 * t) ** 2)) / 2 : (Math.sqrt(1 - (-2 * t + 2) ** 2) + 1) / 2;
+    case 23: {
+      const c2 = 2.5949095;
+      return t < 0.5
+        ? (2 * t) ** 2 * ((c2 + 1) * 2 * t - c2) / 2
+        : ((2 * t - 2) ** 2 * ((c2 + 1) * (t * 2 - 2) + c2) + 2) / 2;
+    }
+    case 24: return -(2 ** (-10 * t)) * s((t * 10 - 0.75) * (2 * PI / 3)) + 1;
+    case 25: return 2 ** (10 * t - 10) * s((t * 10 - 0.75) * (2 * PI / 3));
+    case 26: return outBounce(t);
+    case 27: return 1 - outBounce(1 - t);
+    case 28: return t < 0.5 ? (1 - outBounce(1 - 2 * t)) / 2 : (1 + outBounce(2 * t - 1)) / 2;
+    default: {
+      const wave = s((t * 20 - 10.75) * (2 * PI / 4.5));
+      return t < 0.5 ? -(2 ** (20 * t - 10) * wave) / 2 : (2 ** (-20 * t + 10) * wave) / 2 + 1;
+    }
+  }
+}
+
+function outBounce(t) {
+  const n = 7.5625, d = 2.75;
+  if (t < 1 / d) return n * t * t;
+  if (t < 2 / d) { t -= 1.5 / d; return n * t * t + 0.75; }
+  if (t < 2.5 / d) { t -= 2.25 / d; return n * t * t + 0.9375; }
+  t -= 2.625 / d;
+  return n * t * t + 0.984375;
+}
+
+// RPE 的事件链是补齐过的，直接左闭右开找第一段
+function sampleEvents(events, beat, fallback) {
+  if (!events || !events.length) return fallback;
+  for (const ev of events) {
+    const start = beatValue(ev.startTime), end = beatValue(ev.endTime);
+    if (start - 1e-9 <= beat && beat < end - 1e-9) {
+      const p = (beat - start) / (end - start);
+      return ev.start + (ev.end - ev.start) * easingValue(ev.easingType, p);
+    }
+  }
+  return events[events.length - 1].end;
+}
+
+function lineState(line, beat) {
+  const layer = (line.eventLayers && line.eventLayers[0]) || {};
+  return {
+    x: sampleEvents(layer.moveXEvents, beat, 0),
+    y: sampleEvents(layer.moveYEvents, beat, 0),
+    rot: sampleEvents(layer.rotateEvents, beat, 0),
+    alpha: sampleEvents(layer.alphaEvents, beat, 255),
+    speed: sampleEvents(layer.speedEvents, beat, 1),
+  };
+}
+
+function toScreen(x, y, scale) {
+  return [canvas.width / 2 + x * scale, canvas.height / 2 - y * scale];
+}
+
+function drawLine(tr, st, scale) {
+  if (st.alpha <= 0) return;
+  const [cx, cy] = toScreen(tr.x, tr.y, scale);
+  const rad = st.rot * Math.PI / 180;
+  const dirX = Math.cos(rad), dirY = -Math.sin(rad);
+  const half = STAGE_W * scale / 2;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(255, st.alpha)) / 255;
+  ctx.strokeStyle = '#c9c9d4';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - dirX * half, cy - dirY * half);
+  ctx.lineTo(cx + dirX * half, cy + dirY * half);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#5b5b6a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawNote(note, line, beat, scale) {
+  const st = lineState(line, beat);
+  if (st.alpha <= 0) return;
+  const startBeat = beatValue(note.startTime);
+  const endBeat = beatValue(note.endTime);
+  const visible = note.visibleTime && note.visibleTime < 900000 ? note.visibleTime : 4;
+  const ahead = startBeat - beat;
+  if (ahead > visible) return;
+  if (note.type === 2 ? beat > endBeat : beat > startBeat) return;
+
+  const [cx, cy] = toScreen(st.x, st.y, scale);
+  const rad = st.rot * Math.PI / 180;
+  const dirX = Math.cos(rad), dirY = -Math.sin(rad);
+  const norX = Math.sin(rad), norY = Math.cos(rad);
+  // 提前 4 拍落到线上，纯视觉比例，不影响编译结果
+  const drop = Math.max(ahead, 0) * 90 * scale;
+  const px = cx + dirX * note.positionX * scale + norX * -drop;
+  const py = cy + dirY * note.positionX * scale + norY * -drop;
+
+  ctx.save();
+  ctx.globalAlpha = (note.alpha / 255) * (note.isFake ? 0.45 : 1);
+  ctx.fillStyle = NOTE_COLOR[note.type] || '#fff';
+  const r = 13 * (note.size || 1) * scale;
+
+  if (note.type === 2) {
+    const live = Math.max(0, Math.min(beat - startBeat, endBeat - startBeat));
+    const tail = live * 90 * scale;
+    ctx.fillRect(px - r / 2, py - r / 2, r, r + tail);
+    ctx.strokeStyle = '#ffe9a8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px - r / 2, py - r / 2, r, r + tail);
+  } else if (note.type === 3) {
+    ctx.beginPath();
+    ctx.moveTo(px, py - r);
+    ctx.lineTo(px + r * 0.8, py + r * 0.6);
+    ctx.lineTo(px - r * 0.8, py + r * 0.6);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(px, py, r * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (note.above !== 1) {
+    ctx.strokeStyle = '#ffffff88';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function render(beat, seconds) {
+  const scale = Math.min(canvas.width / STAGE_W, canvas.height / STAGE_H) * 0.92;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#101014';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const [ox, oy] = toScreen(0, 0, scale);
+  ctx.strokeStyle = '#22222c';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, oy); ctx.lineTo(canvas.width, oy);
+  ctx.moveTo(ox, 0); ctx.lineTo(ox, canvas.height);
+  ctx.stroke();
+
+  if (!chart) return;
+  for (const line of chart.judgeLineList) {
+    const st = lineState(line, beat);
+    drawLine({ x: st.x, y: st.y }, st, scale);
+    for (const note of line.notes) drawNote(note, line, beat, scale);
+  }
+}
+
+function chartDuration() {
+  if (!chart) return 0;
+  let maxBeat = 0;
+  for (const line of chart.judgeLineList) {
+    for (const note of line.notes) {
+      maxBeat = Math.max(maxBeat, beatValue(note.endTime));
+    }
+  }
+  return maxBeat + 2;
+}
+
+function bpmOf() {
+  return (chart && chart.BPMList && chart.BPMList[0] && chart.BPMList[0].bpm) || 120;
+}
+
+function currentBeat() {
+  return seek.value * chartEndBeat;
+}
+
+function tick(now) {
+  if (!playing) return;
+  const dt = (now - lastFrame) / 1000;
+  lastFrame = now;
+  const total = chartEndBeat * 60 / bpmOf();
+  const next = Number(seek.value) * total + dt;
+  seek.value = String(total ? Math.min(next / total, 1) : 0);
+  paint();
+  if (Number(seek.value) < 1) requestAnimationFrame(tick);
+  else { playing = false; document.getElementById('play').textContent = '播放'; }
+}
+
+function paint() {
+  const beat = currentBeat();
+  const total = chartEndBeat * 60 / bpmOf();
+  render(beat, Number(seek.value) * total);
+  timeLabel.textContent = `${(Number(seek.value) * total).toFixed(2)} / ${total.toFixed(2)}`;
+}
+
+function loadChart(data, name, startBeat = 0) {
+  if (!data || !Array.isArray(data.judgeLineList)) {
+    statusLabel.textContent = '这不像 RPE 谱面：找不到 judgeLineList';
+    return;
+  }
+  chart = data;
+  chartEndBeat = chartDuration();
+  seek.value = chartEndBeat ? String(Math.min(Math.max(startBeat, 0) / chartEndBeat, 1)) : '0';
+  statusLabel.textContent = `${name}: ${chart.judgeLineList.length} 条线，${chart.judgeLineList.reduce((n, l) => n + l.notes.length, 0)} 个 note`;
+  paint();
+}
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * ratio;
+  canvas.height = canvas.clientHeight * ratio;
+  paint();
+}
+
+document.getElementById('file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    loadChart(JSON.parse(await file.text()), file.name);
+  } catch (err) {
+    statusLabel.textContent = '解析失败：' + err.message;
+  }
+});
+
+document.addEventListener('dragover', (event) => event.preventDefault());
+document.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  const file = event.dataTransfer.files[0];
+  if (!file) return;
+  try {
+    loadChart(JSON.parse(await file.text()), file.name);
+  } catch (err) {
+    statusLabel.textContent = '解析失败：' + err.message;
+  }
+});
+
+document.getElementById('play').addEventListener('click', () => {
+  if (!chart) return;
+  playing = !playing;
+  document.getElementById('play').textContent = playing ? '暂停' : '播放';
+  if (playing) {
+    lastFrame = performance.now();
+    requestAnimationFrame(tick);
+  }
+});
+
+seek.addEventListener('input', paint);
+window.addEventListener('resize', resize);
+resize();
+
+// ?chart=examples/demo.json 直接载入，调试时不用每次点文件；&beat=4 可以停在指定拍
+const params = new URLSearchParams(location.search);
+const autoChart = params.get('chart');
+const autoBeat = Number(params.get('beat') || 0);
+if (autoChart) {
+  fetch(autoChart).then((r) => r.json())
+    .then((data) => loadChart(data, autoChart, autoBeat))
+    .catch((err) => { statusLabel.textContent = '自动载入失败：' + err.message; });
+}
+</script>
+</body>
+</html>
