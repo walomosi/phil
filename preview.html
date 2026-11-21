@@ -20,6 +20,8 @@
   <button id="play">播放</button>
   <input type="range" id="seek" min="0" max="1" step="0.001" value="0">
   <span id="time">0.00 / 0.00</span>
+  <span class="hint" id="range">Shift 拖时间轴选段</span>
+  <button id="copycut">复制 slice 命令</button>
   <span class="hint" id="status">拖 json 进来，或者点左边选文件</span>
 </header>
 <canvas id="stage"></canvas>
@@ -222,6 +224,20 @@ function render(beat, seconds) {
     drawLine({ x: st.x, y: st.y }, st, scale);
     for (const note of line.notes) drawNote(note, line, beat, scale);
   }
+  if (selection) drawSelection();
+}
+
+function drawSelection() {
+  const lo = Math.min(selection.a, selection.b);
+  const hi = Math.max(selection.a, selection.b);
+  if (hi - lo < 1e-6 || !chartEndBeat) return;
+  const x1 = canvas.width * lo / chartEndBeat;
+  const x2 = canvas.width * hi / chartEndBeat;
+  ctx.fillStyle = 'rgba(143, 211, 255, 0.16)';
+  ctx.fillRect(Math.min(x1, x2), canvas.height - 10, Math.abs(x2 - x1), 10);
+  ctx.fillStyle = 'rgba(143, 211, 255, 0.5)';
+  ctx.fillRect(Math.min(x1, x2), canvas.height - 10, 2, 10);
+  ctx.fillRect(Math.max(x1, x2) - 2, canvas.height - 10, 2, 10);
 }
 
 function chartDuration() {
@@ -270,6 +286,8 @@ function loadChart(data, name, startBeat = 0) {
   chart = data;
   chartEndBeat = chartDuration();
   seek.value = chartEndBeat ? String(Math.min(Math.max(startBeat, 0) / chartEndBeat, 1)) : '0';
+  selection = null;
+  refreshRange();
   statusLabel.textContent = `${name}: ${chart.judgeLineList.length} 条线，${chart.judgeLineList.reduce((n, l) => n + l.notes.length, 0)} 个 note`;
   paint();
 }
@@ -317,14 +335,84 @@ seek.addEventListener('input', paint);
 window.addEventListener('resize', resize);
 resize();
 
-// ?chart=examples/demo.json 直接载入，调试时不用每次点文件；&beat=4 可以停在指定拍
+// Shift 按住拖时间轴划一段，用来导成 she 片段
+let selection = null;
+let picking = false;
+let loadedName = 'chart.json';
+const rangeLabel = document.getElementById('range');
+
+function refreshRange() {
+  if (!selection) {
+    rangeLabel.textContent = 'Shift 拖时间轴选段';
+    return;
+  }
+  const lo = Math.min(selection.a, selection.b);
+  const hi = Math.max(selection.a, selection.b);
+  rangeLabel.textContent = `选区 ${lo.toFixed(2)} ~ ${hi.toFixed(2)} 拍`;
+}
+
+seek.addEventListener('pointerdown', (event) => {
+  if (!event.shiftKey || !chart) return;
+  picking = true;
+  const beat = Number(seek.value) * chartEndBeat;
+  selection = { a: beat, b: beat };
+  refreshRange();
+  paint();
+});
+seek.addEventListener('input', () => {
+  if (!picking || !selection) return;
+  selection.b = Number(seek.value) * chartEndBeat;
+  refreshRange();
+  paint();
+});
+window.addEventListener('pointerup', () => {
+  if (picking) picking = false;
+});
+
+document.getElementById('copycut').addEventListener('click', async () => {
+  if (!selection) {
+    statusLabel.textContent = '先 Shift 拖一段出来';
+    return;
+  }
+  const lo = Math.min(selection.a, selection.b);
+  const hi = Math.max(selection.a, selection.b);
+  const cmd = `python phil.py slice ${loadedName} --beats ${lo.toFixed(2)}:${hi.toFixed(2)} --name cut -o lib/cut.phil`;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    statusLabel.textContent = '命令复制好了：' + cmd;
+  } catch (err) {
+    statusLabel.textContent = '复制失败，手动抄：' + cmd;
+  }
+});
+
+// ?chart=examples/demo.json 直接载入；&beat=4 停在指定拍；serve 模式下 json 一变就刷新
 const params = new URLSearchParams(location.search);
 const autoChart = params.get('chart');
 const autoBeat = Number(params.get('beat') || 0);
-if (autoChart) {
+const inlineNode = document.getElementById('phil-chart');
+
+if (inlineNode) {
+  try {
+    loadChart(JSON.parse(inlineNode.textContent), '内联谱面', autoBeat);
+  } catch (err) {
+    statusLabel.textContent = '内联数据坏了：' + err.message;
+  }
+} else if (autoChart) {
+  loadedName = autoChart;
   fetch(autoChart).then((r) => r.json())
     .then((data) => loadChart(data, autoChart, autoBeat))
     .catch((err) => { statusLabel.textContent = '自动载入失败：' + err.message; });
+
+  if (location.protocol.startsWith('http')) {
+    let stamp = null;
+    setInterval(() => {
+      fetch(autoChart, { method: 'HEAD', cache: 'no-store' }).then((r) => {
+        const marked = r.headers.get('last-modified');
+        if (stamp !== null && marked !== stamp) location.reload();
+        stamp = marked;
+      }).catch(() => {});
+    }, 1500);
+  }
 }
 </script>
 </body>
