@@ -10,3 +10,5 @@ __pycache__/
 *.cut.phil
 out/
 examples/out/
+player_src/node_modules/
+player_src/.cache/
