@@ -8,6 +8,7 @@ Do not "fix" them from memory; RPE silently misloads unknown keys.
 from __future__ import annotations
 
 import argparse
+import base64
 import functools
 import http.server
 import json
@@ -1253,6 +1254,11 @@ def _yaml_quote(value: object) -> str:
     return f'"{text}"'
 
 
+PHIRA_COVER = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
 def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | None = None) -> Path:
     """Phira 本地导入认的是带 info.yml 的压缩包，不是裸 json。"""
     manifest = music_path or chart.pop("_music", None)
@@ -1267,11 +1273,13 @@ def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | N
     else:
         print(f"没找到音频 {manifest or music_name}，打包里先缺着", file=sys.stderr)
 
-    cover = chart["META"].get("background")
-    if cover:
-        cover_path = source.parent / cover
-        if cover_path.is_file():
-            shutil.copy2(cover_path, folder / cover)
+    cover = chart["META"].get("background") or "background.png"
+    cover_path = source.parent / cover
+    if cover_path.is_file():
+        shutil.copy2(cover_path, folder / cover)
+    else:
+        # 没有封面就塞一张 1x1，Phira 缺 illustration 会当导入失败
+        (folder / cover).write_bytes(PHIRA_COVER)
 
     info = [
         f"id: {_yaml_quote(chart['META'].get('id') or 'phil')}",
@@ -1280,7 +1288,7 @@ def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | N
         f"charter: {_yaml_quote(chart['META'].get('charter') or 'phil')}",
         f"illustrator: {_yaml_quote(chart['META'].get('illustration') or chart['META'].get('composer') or '')}",
         "chart: chart.json",
-        f"illustration: {cover or 'background.png'}",
+        f"illustration: {cover}",
         "lineLength: 6.0",
         f"offset: {int(chart['META'].get('offset', 0)) / 1000.0:.3f}",
         "aspectRatio: 16:9",
