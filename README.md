@@ -160,5 +160,5 @@ player_src/    播放器源码（entry.ts）和打包脚本，node_modules 不�
 player_assets/ 播放器占位贴图、提示音、info.yml
 编谱器.cmd     双击起编谱器
 build.cmd      检查 + 测试 + 编译示例
-examples/      demo.phil（语法全览）、fun.phil（28 拍小谱）、message骨架.phil（777 note / 20 线压测谱）、各自的 json 和 pec
+examples/      demo.phil（语法全览）、fun.phil（28 拍小谱）、message骨架.phil（20 线 777 note 压测谱）、message三线.phil（同 777 note，3 条线铺在下半屏，接近官谱观感）、各自的 json 和 pec
 ```
