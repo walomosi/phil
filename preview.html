@@ -587,6 +587,8 @@ document.getElementById('copycode').addEventListener('click', async () => {
 // ?chart=examples/demo.json 直接载入；&beat=4 停在指定拍；serve 模式下 json 一变就刷新
 const params = new URLSearchParams(location.search);
 const autoChart = params.get('chart');
+// 参数已解码过一次，fetch 前按段重新编码；文件名带 # 或 % 时不然会截断。
+const autoChartUrl = autoChart ? autoChart.split('/').map(encodeURIComponent).join('/') : null;
 const autoBeat = Number(params.get('beat') || 0);
 const inlineNode = document.getElementById('phil-chart');
 
@@ -598,14 +600,14 @@ if (inlineNode) {
   }
 } else if (autoChart) {
   loadedName = autoChart;
-  fetch(autoChart).then((r) => r.json())
+  fetch(autoChartUrl).then((r) => r.json())
     .then((payload) => loadChart(payload, autoChart, autoBeat))
     .catch((err) => { statusLabel.textContent = '自动载入失败：' + err.message; });
 
   if (location.protocol.startsWith('http')) {
     let stamp = null;
     setInterval(() => {
-      fetch(autoChart, { method: 'HEAD', cache: 'no-store' }).then((r) => {
+      fetch(autoChartUrl, { method: 'HEAD', cache: 'no-store' }).then((r) => {
         const marked = r.headers.get('last-modified');
         if (stamp !== null && marked !== stamp) location.reload();
         stamp = marked;

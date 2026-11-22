@@ -84,7 +84,10 @@
 <script src="./player.bundle.js"></script>
 <script>
 const params = new URLSearchParams(location.search);
-const chartUrl = params.get('chart') || 'examples/message骨架.json';
+// chart 参数已经被 URLSearchParams 解了一次码，fetch 前要按段重新编码，
+// 否则文件名里的 # 会被当锚点、% 会被当非法转义。
+const chartPath = params.get('chart') || 'examples/message骨架.json';
+const chartUrl = chartPath.split('/').map(encodeURIComponent).join('/');
 const stage = document.getElementById('stage');
 const gate = document.getElementById('gate');
 const gateTitle = document.getElementById('gateTitle');
