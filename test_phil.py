@@ -245,6 +245,46 @@ class DecompileTest(unittest.TestCase):
         ends = [e["end"] for e in again["judgeLineList"][0]["eventLayers"][0]["moveYEvents"]]
         self.assertIn(-360.0, ends)
 
+    def test_mixed_easing_stays_on_its_own_axis(self):
+        source = """
+@line L0 z 0
+@L0.mx [0:0] 0.5 lin 0
+@L0.my [0:0] 0.5 lin 0
+@L0.mx [0:1] 0.2 iq 2
+@L0.my [0:1] 0.8 oq 2
+"""
+        chart = compile_source(to_phil(compile_source(source)))
+        layer = chart["judgeLineList"][0]["eventLayers"][0]
+        moved = [e for e in layer["moveXEvents"] if beat_value(e["startTime"]) == 1.0]
+        moved_y = [e for e in layer["moveYEvents"] if beat_value(e["startTime"]) == 1.0]
+        self.assertEqual([e["easingType"] for e in moved], [EASING["iq"]])
+        self.assertEqual([e["easingType"] for e in moved_y], [EASING["oq"]])
+
+    def test_meta_strings_with_quotes_survive(self):
+        source = '''
+@meta bpm 120 name "say \\"hi\\" \\\\ C:#tag" level "15"
+@line L0 z=0
+[0:0]
+Q0.5
+'''
+        chart = compile_source(source)
+        self.assertEqual(chart["META"]["name"], 'say "hi" \\ C:#tag')
+        text = to_phil(chart)
+        again = compile_source(text)
+        self.assertEqual(again["META"]["name"], chart["META"]["name"])
+
+    def test_control_char_in_meta_survives(self):
+        chart = compile_source('@meta bpm 120 name "a\\x09b"\n@line L0 z=0\n[0:0]\nQ0.5\n')
+        self.assertEqual(chart["META"]["name"], "a\tb")
+        again = compile_source(to_phil(chart))
+        self.assertEqual(again["META"]["name"], "a\tb")
+
+    def test_hitsound_with_quotes_survives(self):
+        chart = compile_source('@meta bpm 120\n@line L0 z=0\n[0:0]\nQ0.5 h"a b\\"c\\\\d.wav"\n')
+        self.assertEqual(chart["judgeLineList"][0]["notes"][0]["hitsound"], 'a b"c\\d.wav')
+        again = compile_source(to_phil(chart))
+        self.assertEqual(again["judgeLineList"][0]["notes"][0]["hitsound"], 'a b"c\\d.wav')
+
 
 class SliceTest(unittest.TestCase):
     SOURCE = """

@@ -15,7 +15,6 @@ import http.server
 import json
 import math
 import re
-import shlex
 import shutil
 import socketserver
 import subprocess
@@ -263,13 +262,35 @@ def split_top_level(text: str, sep: str) -> list[str]:
     return [piece.strip() for piece in pieces if piece.strip()]
 
 
+def _unescape(text: str) -> str:
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        if text[index] == "\\":
+            index = _read_escape(text, index, out)
+        else:
+            out.append(text[index])
+            index += 1
+    return "".join(out)
+
+
 def split_outside(text: str) -> list[str]:
-    """按空格切，但括号里的空格不算分隔——note 里会有 y(20 + $i) 这种写法。"""
+    """按空格切，但括号和引号里的空格不算分隔——note 里会有 y(20 + $i) 这种写法。"""
     pieces: list[str] = []
     depth = 0
+    quoted = False
     start = 0
-    for index, ch in enumerate(text):
-        if ch == "(":
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if ch == "\\" and quoted:
+            index += 2
+            continue
+        if ch == '"':
+            quoted = not quoted
+        elif quoted:
+            pass
+        elif ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
@@ -278,6 +299,7 @@ def split_outside(text: str) -> list[str]:
             if piece:
                 pieces.append(piece)
             start = index + 1
+        index += 1
     tail = text[start:].strip()
     if tail:
         pieces.append(tail)
@@ -300,7 +322,7 @@ def parse_note_attrs(text: str, variables: dict | None = None) -> dict:
             continue
         hit = NOTE_HIT_RE.match(token)
         if hit and token.startswith("h"):
-            name = hit.group(1).strip('"')
+            name = _unescape(hit.group(1).strip('"'))
             if not name:
                 raise PhiLError("h 后面要跟音效文件名")
             attrs["hitsound"] = name
@@ -413,7 +435,7 @@ class PhiLCompiler:
             raise PhiLError("@meta 要成对的键和值")
         for i in range(0, len(tokens), 2):
             key, raw = tokens[i], tokens[i + 1]
-            field_value = raw.strip('"')
+            field_value = raw
             if key == "bpm":
                 self.bpm = evaluate(field_value, self.vars)
                 self.bpm_points = [(0.0, self.bpm)]
@@ -560,15 +582,26 @@ class PhiLCompiler:
 
     @staticmethod
     def _split_head(token: str) -> tuple[str, str, str]:
-        """把 note 拆成 头部（键+位置+持续+标记）和后缀。括号里的空格留在头部里。"""
+        """把 note 拆成 头部（键+位置+持续+标记）和后缀。括号和引号里的空格留在头部里。"""
         depth = 0
-        for index, ch in enumerate(token):
-            if ch == "(":
+        quoted = False
+        index = 0
+        while index < len(token):
+            ch = token[index]
+            if ch == "\\" and quoted:
+                index += 2
+                continue
+            if ch == '"':
+                quoted = not quoted
+            elif quoted:
+                pass
+            elif ch == "(":
                 depth += 1
             elif ch == ")":
                 depth -= 1
             elif ch == " " and depth == 0:
                 return token[:index], " ", token[index + 1:]
+            index += 1
         return token, "", ""
 
     def _scan_note(self, token: str) -> dict:
@@ -1175,6 +1208,22 @@ def _short(field_value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
+def _quote(text: str) -> str:
+    """写回 .phil 的字符串。引号、反斜杠和控制字符都转义，免得反编译出来的文件编不回去。"""
+    out = ['"']
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ord(ch) < 0x20:
+            out.append(f"\\x{ord(ch):02X}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
 def _norm_x(position_x: float) -> float:
     return round(position_x / STAGE_W + 0.5, 4)
 
@@ -1248,7 +1297,7 @@ def _note_token(note: dict) -> str:
     if abs(float(note.get("judgeArea", 1.0)) - 1.0) > 1e-6:
         token += f" j{_short(note['judgeArea'])}"
     if note.get("hitsound"):
-        token += f' h"{note["hitsound"]}"'
+        token += f" h{_quote(str(note['hitsound']))}"
     return token
 
 
@@ -1286,6 +1335,9 @@ def _aligned(mx: list[dict], my: list[dict]) -> bool:
         if beat_value(a["startTime"]) != beat_value(b["startTime"]):
             return False
         if beat_value(a["endTime"]) != beat_value(b["endTime"]):
+            return False
+        # 两轴缓动不同时不能写成一条 mv，否则两轴都会套上 mx 的缓动
+        if a.get("easingType") != b.get("easingType"):
             return False
     return True
 
@@ -1338,7 +1390,7 @@ def _meta_rows(chart: dict) -> list[str]:
             if int(field_value):
                 pieces.append(f"difficulty {int(field_value)}")
         elif isinstance(field_value, str):
-            pieces.append(f'{key} "{field_value}"')
+            pieces.append(f"{key} {_quote(field_value)}")
         else:
             pieces.append(f"{key} {field_value}")
     if len(pieces) > 1:
@@ -1444,15 +1496,94 @@ def slice_function(chart: dict, line_index: int, start: float, end: float, name:
     return "\n".join(block) + "\n"
 
 
+def _read_escape(text: str, index: int, buffer: list[str]) -> int:
+    """引号里的反斜杠。认 \" \\\\ 和 \\xHH，其余按字面留着，老谱面的 C:\\temp 不改写。"""
+    if index + 1 >= len(text):
+        buffer.append("\\")
+        return index + 1
+    mark = text[index + 1]
+    if mark == '"':
+        buffer.append('"')
+        return index + 2
+    if mark == "\\":
+        buffer.append("\\")
+        return index + 2
+    if mark == "x" and index + 3 < len(text):
+        digits = text[index + 2:index + 4]
+        if all(ch in "0123456789abcdefABCDEF" for ch in digits):
+            buffer.append(chr(int(digits, 16)))
+            return index + 4
+    buffer.append("\\")
+    return index + 1
+
+
 def split_fields(text: str) -> list[str]:
-    """@meta 的值允许带空格，按 shell 分词把引号内的一整段当单个字段。"""
-    return shlex.split(text, posix=False)
+    """@meta 的值允许带空格，按引号成段。引号内认转义，引号本身不留在结果里。"""
+    fields: list[str] = []
+    buffer: list[str] = []
+    quoted = False
+    touched = False
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        if quoted:
+            if ch == "\\":
+                index = _read_escape(text, index, buffer)
+            elif ch == '"':
+                quoted = False
+                index += 1
+            else:
+                buffer.append(ch)
+                index += 1
+            continue
+        if ch == '"':
+            quoted = True
+            touched = True
+            index += 1
+        elif ch.isspace():
+            if touched:
+                fields.append("".join(buffer))
+                buffer = []
+                touched = False
+            index += 1
+        else:
+            buffer.append(ch)
+            touched = True
+            index += 1
+    if quoted:
+        raise PhiLError("字符串缺右引号")
+    if touched:
+        fields.append("".join(buffer))
+    return fields
 
 
 def strip_comments(source: str) -> list[str]:
     rows = []
     for raw in source.splitlines():
-        line = raw.split("#", 1)[0].rstrip()
+        kept: list[str] = []
+        quoted = False
+        index = 0
+        while index < len(raw):
+            ch = raw[index]
+            if quoted:
+                kept.append(ch)
+                if ch == "\\" and index + 1 < len(raw):
+                    kept.append(raw[index + 1])
+                    index += 2
+                    continue
+                if ch == '"':
+                    quoted = False
+                index += 1
+                continue
+            if ch == '"':
+                quoted = True
+                kept.append(ch)
+            elif ch == "#":
+                break
+            else:
+                kept.append(ch)
+            index += 1
+        line = "".join(kept).rstrip()
         if line.strip():
             rows.append(line)
     return rows
