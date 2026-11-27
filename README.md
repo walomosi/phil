@@ -162,3 +162,9 @@ player_assets/ 播放器占位贴图、提示音、info.yml
 build.cmd      检查 + 测试 + 编译示例
 examples/      demo.phil（语法全览）、fun.phil（28 拍小谱）、message骨架.phil（20 线 777 note 压测谱）、message三线.phil（777 note，3 条主线 + 3 条短判定线，短线用 sx 缩到 note 宽度并淡入淡出）、各自的 json 和 pec
 ```
+
+## 许可
+
+代码走 Apache-2.0，全文在 [LICENSE](LICENSE)。分发时把 [NOTICE](NOTICE) 一起带上——里面有 kipphi-player 的 MIT 声明和版权行，这是它要求的。
+
+`player_assets/` 不算在 Apache-2.0 里：那套贴图和提示音来自 Kipphi 官方纹理（Zes-M-Young），CC BY-NC-SA 4.0，非商用、要署名、改了得同样开放。要商用得自己找原作者谈。`player.bundle.js` 是把这段 MIT 代码打进去的产物，同样受 NOTICE 约束。

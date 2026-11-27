@@ -1,0 +1,47 @@
+PhiL
+Copyright 2026 walomosi
+
+This product includes the third-party components listed below.
+
+
+----------------------------------------------------------------------
+kipphi-player 2.2.0-beta.1
+https://github.com/Team-Zincs/kipphi
+
+player.bundle.js is an esbuild bundle of player_src/entry.ts and
+kipphi-player. Its license and copyright notice follow.
+
+MIT License
+
+Copyright (c) 2025 TeamZincs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+----------------------------------------------------------------------
+player_assets/  (textures and sounds)
+
+Source : Kipphi official resources
+Author : Zes-M-Young
+License: CC BY-NC-SA 4.0
+         https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+These assets are NOT covered by the Apache License 2.0. They may be used
+and redistributed for non-commercial purposes only, with attribution and
+under the same license. For commercial use, obtain permission from the
+original author.
+----------------------------------------------------------------------
