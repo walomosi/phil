@@ -1,0 +1,14 @@
+{
+  "name": "phil-player-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild entry.ts --bundle --format=iife --target=es2020 --outfile=../player.bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.9",
+    "kipphi": "2.2.0-beta.1",
+    "kipphi-player": "2.2.0-beta.1",
+    "playwright-core": "^1.65.1"
+  }
+}

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+# 批处理在 cmd 里跑，LF 会让 goto 之类的标签失效
+*.cmd text eol=crlf
+
+*.png binary
+*.wav binary
+*.bundle.js text eol=lf

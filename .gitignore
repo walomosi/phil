@@ -3,6 +3,9 @@ __pycache__/
 *.json
 !examples/demo.json
 !examples/fun.json
+!player_src/package.json
+!player_src/package-lock.json
+examples/*_rt.json
 *.pec
 !examples/demo.pec
 !examples/fun.pec
