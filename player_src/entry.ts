@@ -1,3 +1,7 @@
+// Copyright 2026 walomosi
+// Licensed under the Apache License, Version 2.0
+// http://www.apache.org/licenses/LICENSE-2.0
+
 // 把奇谱（kipphi / kipphi-player，MIT）包一层，做成 Phil 谱面的自动演示页。
 // 这里只处理浏览器里需要的胶水：静音音轨、占位资源包、自动播放和进度控制。
 
