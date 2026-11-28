@@ -15,3 +15,6 @@ out/
 examples/out/
 player_src/node_modules/
 player_src/.cache/
+
+# packaged extension builds
+*.vsix

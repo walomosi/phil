@@ -1,0 +1,4 @@
+# Everything the extension does not need at runtime.
+*.vsix
+.vscode/**
+.vscodeignore
