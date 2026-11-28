@@ -34,6 +34,7 @@ import sys
 import threading
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 NOTE_TYPES = {"Q": 1, "W": 4, "E": 3, "R": 2}
@@ -90,6 +91,21 @@ def fresh_layer() -> dict:
 
 class PhiLError(Exception):
     pass
+
+
+class Row(NamedTuple):
+    """One logical source line plus where it sits.
+
+    Everything between strip_comments and the compiler thread these instead of
+    bare strings, so a note that comes out of a rep block or a macro call can
+    still name the line a charter actually typed. file is empty for the chart
+    being compiled, and holds the library path for anything pulled in by
+    @import - those rows are remapped to the call site anyway, see expand_macro.
+    """
+
+    text: str
+    line: int
+    file: str = ""
 
 
 def beat_array(field_value: float, denom: int = BEAT_DENOM) -> list[int]:
@@ -387,6 +403,16 @@ class PhiLCompiler:
         self.vars: dict[str, float] = {}
         self.grid = 0.0
         self.default_ease = "lin"
+        # Where the line being compiled came from. mark() sets this before each
+        # row; anything the row produces inherits it, which is how a note finds
+        # its way back to the .phil text in sync.html.
+        self.at_line = 0
+        self.at_file = ""
+        self.sourcemap: dict[str, dict[str, int]] = {"notes": {}, "events": {}}
+
+    def mark(self, row: Row) -> None:
+        self.at_line = row.line
+        self.at_file = row.file
 
     def _declare_line(self, tokens: list[str]) -> None:
         name = tokens[0]
@@ -555,6 +581,18 @@ class PhiLCompiler:
                 ev["startTime"] = beat_array(beat_value(ev["startTime"]) + dt)
                 ev["endTime"] = beat_array(beat_value(ev["endTime"]) + dt)
 
+        # The copy is a single line of text. Point everything it spawns back
+        # there, not at the lines that built the original.
+        for layer in duplicate["layers"].values():
+            for events in layer["events"].values():
+                for ev in events:
+                    ev["_src"] = self.at_line
+        for note in duplicate["notes"]:
+            note["_src"] = self.at_line
+        for channel in EXTENDED_CHANNELS:
+            for ev in duplicate["extended"][channel]:
+                ev["_src"] = self.at_line
+
         self.lines[dest_name] = duplicate
         self.line_order.append(dest_name)
         self.current_line = dest_name
@@ -699,6 +737,7 @@ class PhiLCompiler:
                 "alpha": int(attrs.get("a", 255)),
                 "visibleTime": attrs.get("v", 999999.0),
                 "yOffset": attrs.get("y", 0.0),
+                "_src": self.at_line,
             }
             if "tint" in attrs:
                 note["tint"] = attrs["tint"]
@@ -775,6 +814,7 @@ class PhiLCompiler:
             "start": round(previous, 4),
             "end": round(target, 4),
             "easingType": easing,
+            "_src": self.at_line,
         })
         line["ext_cursor"][channel] = start + duration
 
@@ -794,13 +834,14 @@ class PhiLCompiler:
             "start": round(previous, 3),
             "end": round(target, 3),
             "easingType": easing,
+            "_src": self.at_line,
         })
         layer["cursor"][channel] = start + duration
 
     def to_chart(self) -> dict:
         judge_lines = []
         last_beat = 0.0
-        for name in self.line_order:
+        for line_index, name in enumerate(self.line_order):
             line = self.lines[name]
             event_layers = []
             # RPE 的 eventLayers 是按索引取层的，中间空层不能省，否则 layer 2 会滑到 layer 1
@@ -816,11 +857,21 @@ class PhiLCompiler:
                     ("sp", "speedEvents"),
                 ):
                     chain = (stored["events"].get(key) or []) if stored else []
-                    payload[field] = self._finish_chain(chain) if chain else []
-                    for ev in chain:
-                        last_beat = max(last_beat, beat_value(ev["endTime"]))
+                    # _finish_chain sorts and pads the gaps, so an event's final
+                    # index only exists here. The padding rows carry no _src.
+                    finished = self._finish_chain(chain) if chain else []
+                    for index, ev in enumerate(finished):
+                        origin = ev.pop("_src", None)
+                        if origin:
+                            self.sourcemap["events"][f"{line_index}:{layer_no}:{key}:{index}"] = origin
+                            # 只有写出来的事件才算长度，补到 100000 拍的首尾锚点不算
+                            last_beat = max(last_beat, beat_value(ev["endTime"]))
+                    payload[field] = finished
                 event_layers.append(payload)
-            for note in line["notes"]:
+            for note_index, note in enumerate(line["notes"]):
+                origin = note.pop("_src", None)
+                if origin:
+                    self.sourcemap["notes"][f"{line_index}:{note_index}"] = origin
                 last_beat = max(last_beat, beat_value(note["endTime"]))
             for channel in EXTENDED_CHANNELS:
                 for ev in line["extended"][channel]:
@@ -844,11 +895,16 @@ class PhiLCompiler:
             for key, field in (("sx", "scaleXEvents"), ("sy", "scaleYEvents")):
                 chain = line["extended"][key]
                 if chain:
-                    extended[field] = self._finish_chain(chain)
+                    finished = self._finish_chain(chain)
+                    for index, ev in enumerate(finished):
+                        origin = ev.pop("_src", None)
+                        if origin:
+                            self.sourcemap["events"][f"{line_index}:ext:{key}:{index}"] = origin
+                    extended[field] = finished
             if extended:
                 record["extended"] = extended
             judge_lines.append(record)
-        return {
+        chart = {
             "BPMList": [{"bpm": round(bpm, 4), "startTime": beat_array(at)}
                         for at, bpm in self.bpm_points],
             "META": self.meta,
@@ -858,6 +914,10 @@ class PhiLCompiler:
             "timeTags": [],
             "xybind": False,
         }
+        # Not part of the RPE format. build writes it to a sibling .map.json and
+        # everyone else pops it before serializing.
+        chart["_philmap"] = self.sourcemap
+        return chart
 
     @staticmethod
     def _channel_field(key: str) -> str:
@@ -1569,9 +1629,9 @@ def split_fields(text: str) -> list[str]:
     return fields
 
 
-def strip_comments(source: str) -> list[str]:
-    rows = []
-    for raw in source.splitlines():
+def strip_comments(source: str, file: str = "") -> list[Row]:
+    rows: list[Row] = []
+    for number, raw in enumerate(source.splitlines(), start=1):
         kept: list[str] = []
         quoted = False
         index = 0
@@ -1597,7 +1657,7 @@ def strip_comments(source: str) -> list[str]:
             index += 1
         line = "".join(kept).rstrip()
         if line.strip():
-            rows.append(line)
+            rows.append(Row(line, number, file))
     return rows
 
 
@@ -1606,7 +1666,7 @@ def _resolve_import(token: str, base_dir: Path) -> Path:
     return (path if path.is_absolute() else base_dir / path).resolve()
 
 
-def _load_library(path: Path, loaded: set[Path]) -> dict[str, tuple[list[str], list[str]]]:
+def _load_library(path: Path, loaded: set[Path]) -> dict[str, tuple[list[str], list[Row]]]:
     """库文件只认函数。谱面里的 note 和事件不能塞进库，不然跨谱面一引用就乱套。"""
     if path in loaded:
         return {}
@@ -1614,30 +1674,30 @@ def _load_library(path: Path, loaded: set[Path]) -> dict[str, tuple[list[str], l
     if not path.is_file():
         raise PhiLError(f"找不到库文件 {path}")
 
-    rows = strip_comments(path.read_text(encoding="utf-8"))
-    own: list[str] = []
-    borrowed: dict[str, tuple[list[str], list[str]]] = {}
+    rows = strip_comments(path.read_text(encoding="utf-8"), path.name)
+    own: list[Row] = []
+    borrowed: dict[str, tuple[list[str], list[Row]]] = {}
     for row in rows:
-        match = IMPORT_RE.match(row.strip())
+        match = IMPORT_RE.match(row.text.strip())
         if match:
             borrowed.update(_load_library(_resolve_import(match.group(1).strip('"'), path.parent), loaded))
         else:
             own.append(row)
 
     rest, macros = extract_macros(own)
-    stray = [r.strip() for r in rest if r.strip()]
+    stray = [r.text.strip() for r in rest if r.text.strip()]
     if stray:
         raise PhiLError(f"{path.name} 是库，只能放函数，这里冒出一行：{stray[0]}")
     borrowed.update(macros)
     return borrowed
 
 
-def pull_imports(rows: list[str], base_dir: Path) -> tuple[list[str], dict[str, tuple[list[str], list[str]]]]:
+def pull_imports(rows: list[Row], base_dir: Path) -> tuple[list[Row], dict[str, tuple[list[str], list[Row]]]]:
     loaded: set[Path] = set()
-    macros: dict[str, tuple[list[str], list[str]]] = {}
-    keep: list[str] = []
+    macros: dict[str, tuple[list[str], list[Row]]] = {}
+    keep: list[Row] = []
     for row in rows:
-        match = IMPORT_RE.match(row.strip())
+        match = IMPORT_RE.match(row.text.strip())
         if not match:
             keep.append(row)
             continue
@@ -1646,12 +1706,12 @@ def pull_imports(rows: list[str], base_dir: Path) -> tuple[list[str], dict[str, 
     return keep, macros
 
 
-def extract_macros(rows: list[str]) -> tuple[list[str], dict[str, tuple[list[str], list[str]]]]:
-    macros: dict[str, tuple[list[str], list[str]]] = {}
-    rest: list[str] = []
+def extract_macros(rows: list[Row]) -> tuple[list[Row], dict[str, tuple[list[str], list[Row]]]]:
+    macros: dict[str, tuple[list[str], list[Row]]] = {}
+    rest: list[Row] = []
     idx = 0
     while idx < len(rows):
-        row = rows[idx].strip()
+        row = rows[idx].text.strip()
         match = MACRO_DEF_HEAD.match(row)
         if not match:
             rest.append(rows[idx])
@@ -1659,9 +1719,9 @@ def extract_macros(rows: list[str]) -> tuple[list[str], dict[str, tuple[list[str
             continue
         name, params_raw = match.groups()
         params = params_raw.split()
-        body: list[str] = []
+        body: list[Row] = []
         idx += 1
-        while idx < len(rows) and rows[idx].strip() != "}":
+        while idx < len(rows) and rows[idx].text.strip() != "}":
             body.append(rows[idx])
             idx += 1
         if idx >= len(rows):
@@ -1673,10 +1733,16 @@ def extract_macros(rows: list[str]) -> tuple[list[str], dict[str, tuple[list[str
     return rest, macros
 
 
-def expand_macro(row: str, macros: dict[str, tuple[list[str], list[str]]], depth: int = 0) -> list[str]:
+def expand_macro(row: Row, macros: dict[str, tuple[list[str], list[Row]]], depth: int = 0) -> list[Row]:
+    """Expand a call in place.
+
+    The body rows are re-stamped with the caller's position, not their own. A
+    charter who highlights the line they wrote wants to see `she:(blink L1)`,
+    not line 34 of lib/std.phil, which is not even open in the editor.
+    """
     if depth > MAX_MACRO_DEPTH:
         raise PhiLError("函数展开超过 8 层，可能是自己调自己")
-    match = MACRO_CALL.match(row.strip())
+    match = MACRO_CALL.match(row.text.strip())
     if not match:
         return [row]
     name, args_raw = match.groups()
@@ -1688,24 +1754,25 @@ def expand_macro(row: str, macros: dict[str, tuple[list[str], list[str]]], depth
         raise PhiLError(f"{name} 要 {len(params)} 个参数，给了 {len(argument_words)}")
     bound = body
     for slot_name, arg in zip(params, argument_words):
-        bound = [chunk.replace(f"${slot_name}", arg) for chunk in bound]
-    expanded: list[str] = []
+        bound = [Row(chunk.text.replace(f"${slot_name}", arg), row.line, row.file) for chunk in bound]
+    expanded: list[Row] = []
     for chunk in bound:
         expanded.extend(expand_macro(chunk, macros, depth + 1))
     return expanded
 
 
-def expand_repeats(rows: list[str], depth: int = 0) -> list[str]:
+def expand_repeats(rows: list[Row], depth: int = 0) -> list[Row]:
     """rep N { ... } 在编译前铺开，这一层的计数叫 $i，往外依次 $j $k $l。
 
-    循环里可以有 layer { } 和嵌套 rep，花括号按层数配对。
+    循环里可以有 layer { } 和嵌套 rep，花括号按层数配对。铺开的每一份都留着
+    模板行的行号——十六个 note 都来自那一行 rep，回指到具体某一份没有意义。
     """
     if depth >= len(LOOP_VARS):
         raise PhiLError("rep 最多套 4 层")
-    out: list[str] = []
+    out: list[Row] = []
     idx = 0
     while idx < len(rows):
-        row = rows[idx].strip()
+        row = rows[idx].text.strip()
         match = REP_RE.match(row)
         if not match:
             out.append(rows[idx])
@@ -1713,11 +1780,11 @@ def expand_repeats(rows: list[str], depth: int = 0) -> list[str]:
             continue
         count = int(match.group(1))
         alias = match.group(2) or LOOP_VARS[depth]
-        body: list[str] = []
+        body: list[Row] = []
         idx += 1
         nested = 0
         while idx < len(rows):
-            stripped = rows[idx].strip()
+            stripped = rows[idx].text.strip()
             if stripped.endswith("{"):
                 nested += 1
             elif stripped == "}":
@@ -1732,13 +1799,14 @@ def expand_repeats(rows: list[str], depth: int = 0) -> list[str]:
             raise PhiLError("rep 的 { 没闭合")
         for step in range(count):
             out.extend(expand_repeats(
-                [line.replace(f"${alias}", str(step)) for line in body], depth + 1))
+                [Row(line.text.replace(f"${alias}", str(step)), line.line, line.file)
+                 for line in body], depth + 1))
         idx += 1
     return out
 
 
-def compile_source(source: str, base_dir: Path | None = None) -> dict:
-    rows = strip_comments(source)
+def compile_source(source: str, base_dir: Path | None = None, source_name: str = "") -> dict:
+    rows = strip_comments(source, source_name)
     rows, lib_macros = pull_imports(rows, base_dir or Path("."))
     rows, own_macros = extract_macros(rows)
 
@@ -1748,14 +1816,15 @@ def compile_source(source: str, base_dir: Path | None = None) -> dict:
     macros = dict(lib_macros)
     macros.update(own_macros)
 
-    flat: list[str] = []
+    flat: list[Row] = []
     for row in rows:
         flat.extend(expand_macro(row, macros))
     flat = expand_repeats(flat)
 
     compiler = PhiLCompiler()
     for raw in flat:
-        row = raw.strip()
+        compiler.mark(raw)
+        row = raw.text.strip()
         assign = ASSIGN_RE.match(row)
         if assign:
             compiler.vars[assign.group(1)] = evaluate(assign.group(2), compiler.vars)
@@ -1920,6 +1989,7 @@ PHIRA_COVER = base64.b64decode(
 
 def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | None = None) -> Path:
     """Phira 本地导入认的是带 info.yml 的压缩包，不是裸 json。"""
+    chart.pop("_philmap", None)
     manifest = music_path or chart.pop("_music", None)
     folder = out_root / _slug(chart["META"].get("name") or source.stem)
     folder.mkdir(parents=True, exist_ok=True)
@@ -1963,6 +2033,7 @@ def phira_package(chart: dict, source: Path, out_root: Path, music_path: str | N
 
 
 def write_preview_html(chart: dict, target: Path) -> None:
+    chart.pop("_philmap", None)
     template = Path(__file__).with_name("preview.html").read_text(encoding="utf-8")
     payload = json.dumps(chart, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     marker = '<canvas id="stage"></canvas>'
@@ -1992,15 +2063,83 @@ def serve_preview(chart_path: Path, port: int = 8123) -> None:
 
 EDITOR_PORT = 8124
 PLAYER_PORT = 8125
+SYNC_PORT = 8126
 EDGE_PATHS = (
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 )
 
 
+def write_chart_and_map(chart: dict, target: Path, source_name: str = "") -> Path | None:
+    """Write chart.json, and park the line map in a sibling .map.json.
+
+    The map stays out of the chart: RPE and Phira both dislike unknown root keys,
+    and the line numbers only mean anything next to the .phil they came from.
+    """
+    philmap = chart.pop("_philmap", None)
+    target.write_text(json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not philmap:
+        return None
+    philmap["version"] = 1
+    philmap["source"] = source_name
+    sidecar = target.with_suffix(".map.json")
+    sidecar.write_text(json.dumps(philmap, ensure_ascii=False), encoding="utf-8")
+    return sidecar
+
+
+def _open_url(url: str) -> None:
+    for candidate in EDGE_PATHS:
+        if Path(candidate).is_file():
+            subprocess.Popen([candidate, url])
+            return
+    print(f"没找到 Edge，自己开 {url}")
+
+
+def serve_sync(chart_path: Path, port: int = SYNC_PORT, open_window: bool = True) -> None:
+    root = Path(__file__).parent
+    try:
+        rel = chart_path.resolve().relative_to(root)
+    except ValueError:
+        print(f"{chart_path} 不在 {root} 下面，服务起不到它", file=sys.stderr)
+        return
+    url = f"http://127.0.0.1:{port}/sync.html?chart={quote(rel.as_posix())}"
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root))
+    socketserver.TCPServer.allow_reuse_address = True
+    print(f"对照：{url}  (Ctrl+C 停)")
+    if open_window:
+        _open_url(url)
+    with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\n服务停了")
+
+
+def _run_sync(argument_words) -> int:
+    source = Path(argument_words.source)
+    if not source.is_file():
+        print(f"找不到 {source}", file=sys.stderr)
+        return 2
+    try:
+        chart = compile_source(source.read_text(encoding="utf-8"), source.parent, source.name)
+        validate_chart(chart)
+    except PhiLError as err:
+        print(f"{source.name}: {err}", file=sys.stderr)
+        return 1
+    chart.pop("_music", None)
+    target = source.with_suffix(".json")
+    sidecar = write_chart_and_map(chart, target, source.name)
+    notes = sum(len(line["notes"]) for line in chart["judgeLineList"])
+    print(f"{source.name}: {len(chart['judgeLineList'])} 条线, {notes} 个 note"
+          + (f", 映射 {sidecar.name}" if sidecar else ""))
+    serve_sync(target, argument_words.port, not argument_words.no_open)
+    return 0
+
+
 def _load_editor_source(source: Path) -> dict:
-    chart = compile_source(source.read_text(encoding="utf-8"), source.parent)
+    chart = compile_source(source.read_text(encoding="utf-8"), source.parent, source.name)
     music = chart.pop("_music", None)
+    chart.pop("_philmap", None)   # the canvas editor has no code pane to feed
     return {"source": source, "chart": chart, "music": music}
 
 
@@ -2009,11 +2148,12 @@ def _store_editor_chart(state: dict, payload: dict) -> dict:
     if not isinstance(payload, dict) or "judgeLineList" not in payload:
         raise PhiLError("收到的不是谱面")
     text = to_phil(payload)
-    rebuilt = compile_source(text, state["source"].parent)
+    rebuilt = compile_source(text, state["source"].parent, state["source"].name)
     validate_chart(rebuilt)
     state["source"].write_text(text, encoding="utf-8")
     state["chart"] = rebuilt
     state["music"] = rebuilt.pop("_music", None)
+    rebuilt.pop("_philmap", None)
     return rebuilt
 
 
@@ -2168,12 +2308,13 @@ def _run_player(argument_words) -> int:
             print(f"找不到 {chart}", file=sys.stderr)
             return 2
         try:
-            data = compile_source(chart.read_text(encoding="utf-8"), chart.parent)
+            data = compile_source(chart.read_text(encoding="utf-8"), chart.parent, chart.name)
             validate_chart(data)
         except PhiLError as err:
             print(f"{chart.name}: {err}", file=sys.stderr)
             return 1
         data.pop("_music", None)
+        data.pop("_philmap", None)
         chart = chart.with_suffix(".json")
         chart.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"-> {chart}")
@@ -2271,6 +2412,11 @@ def main() -> int:
     show.add_argument("--port", type=int, default=PLAYER_PORT)
     show.add_argument("--no-open", action="store_true", help="start the server without popping a window")
 
+    pair = sub.add_parser("sync", help="build, then open code and preview side by side")
+    pair.add_argument("source")
+    pair.add_argument("--port", type=int, default=SYNC_PORT)
+    pair.add_argument("--no-open", action="store_true", help="start the server without popping a window")
+
     argument_words = parser.parse_args()
     if argument_words.command == "decompile":
         return _run_decompile(argument_words)
@@ -2280,13 +2426,15 @@ def main() -> int:
         return _run_editor(argument_words)
     if argument_words.command == "player":
         return _run_player(argument_words)
+    if argument_words.command == "sync":
+        return _run_sync(argument_words)
 
     path = Path(argument_words.source)
     if not path.is_file():
         print(f"找不到 {path}", file=sys.stderr)
         return 2
     try:
-        chart = compile_source(path.read_text(encoding="utf-8"), path.parent)
+        chart = compile_source(path.read_text(encoding="utf-8"), path.parent, path.name)
     except PhiLError as err:
         print(f"{path.name}: {err}", file=sys.stderr)
         return 1
@@ -2314,8 +2462,10 @@ def main() -> int:
 
     music = chart.pop("_music", None)
     target = Path(argument_words.output) if argument_words.output else path.with_suffix(".json")
-    target.write_text(json.dumps(chart, ensure_ascii=False, indent=2), encoding="utf-8")
+    sidecar = write_chart_and_map(chart, target, path.name)
     print(f"-> {target}")
+    if sidecar:
+        print(f"-> {sidecar}（note 和事件对回源码行，sync.html 用）")
 
     if getattr(argument_words, "phira", False):
         out_root = Path(argument_words.phira_dir) if argument_words.phira_dir else path.parent / "out"

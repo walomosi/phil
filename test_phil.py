@@ -2,13 +2,15 @@
 # Licensed under the Apache License, Version 2.0
 # http://www.apache.org/licenses/LICENSE-2.0
 
+import json
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
 from phil import (EASING, PhiLError, beat_value, compile_source, easing_value, phira_package,
-                  slice_function, to_pec, to_phil, validate_chart, write_preview_html)
+                  slice_function, strip_comments, to_pec, to_phil, validate_chart,
+                  write_chart_and_map, write_preview_html)
 
 BASE = """
 @meta bpm 174 level 15 name "t"
@@ -585,6 +587,58 @@ class DefaultEaseTest(unittest.TestCase):
             "@L0.mx [0:0] 0.2 0\n@L0.mx +2 0.8 1\n")
         chain = chart["judgeLineList"][0]["eventLayers"][0]["moveXEvents"]
         self.assertEqual(chain[1]["easingType"], EASING["oq"])
+
+
+class SourceMapTest(unittest.TestCase):
+    def test_rows_carry_original_line_numbers(self):
+        rows = strip_comments("# head\n\n@meta bpm 120\n\nQ0.5\n", "x.phil")
+        self.assertEqual([r.line for r in rows], [3, 5])
+        self.assertEqual(rows[0].file, "x.phil")
+
+    def test_inline_comment_keeps_numbering_intact(self):
+        rows = strip_comments("Q0.5  # tap\n@meta bpm 120\n")
+        self.assertEqual([(r.text, r.line) for r in rows], [("Q0.5", 1), ("@meta bpm 120", 2)])
+
+    def test_repeat_notes_point_at_the_template_line(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n@grid 1/4\nrep 4 {\n  Q(0.1 + $i*0.1)\n}\n")
+        self.assertEqual(len(chart["judgeLineList"][0]["notes"]), 4)
+        self.assertEqual(set(chart["_philmap"]["notes"].values()), {5})
+
+    def test_macro_output_points_at_the_call(self):
+        chart = compile_source(
+            "@line L0 z 0\nshe:(blink l t) {\n  @$l.al $t 0 io 0.01\n}\nshe:(blink L0 [1:0])\n")
+        self.assertEqual(set(chart["_philmap"]["events"].values()), {5})
+
+    def test_copied_line_points_at_the_directive(self):
+        chart = compile_source("@meta bpm 120\n@line L0 z=0\n[0:0]\nQ0.2\n@copy L0 as L1\n")
+        self.assertEqual(chart["_philmap"]["notes"]["1:0"], 5)
+
+    def test_note_keys_address_real_notes(self):
+        chart = compile_source(
+            "@meta bpm 120\n@line L0 z=0\n[0:0]\nQ0.5 / Q0.6\n@L0.mx [0:0] 0.2 lin 0\n")
+        lines = chart["judgeLineList"]
+        for key in chart["_philmap"]["notes"]:
+            line_index, note_index = (int(p) for p in key.split(":"))
+            self.assertLess(note_index, len(lines[line_index]["notes"]))
+
+    def test_chart_time_ignores_event_padding(self):
+        chart = compile_source("@meta bpm 120\n@line L0 z=0\nQ0.5\n@L0.al [0:0] 255 lin 0\n")
+        self.assertLess(chart["chartTime"], 10)
+
+    def test_sidecar_holds_map_and_chart_stays_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = compile_source("@meta bpm 120\n@line L0 z=0\nQ0.5\n")
+            target = Path(tmp) / "t.json"
+            sidecar = write_chart_and_map(chart, target, "t.phil")
+            self.assertIsNotNone(sidecar)
+            raw = target.read_text(encoding="utf-8")
+            self.assertNotIn("_philmap", raw)
+            self.assertNotIn("_src", raw)
+            mapping = json.loads(sidecar.read_text(encoding="utf-8"))
+            self.assertEqual(mapping["version"], 1)
+            self.assertEqual(mapping["source"], "t.phil")
+            self.assertEqual(len(mapping["notes"]), 1)
 
 
 def note_x(note):
