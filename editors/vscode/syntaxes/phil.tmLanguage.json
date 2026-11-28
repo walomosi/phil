@@ -1,0 +1,488 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "PhiL",
+  "scopeName": "source.phil",
+  "patterns": [
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#macro-def"
+    },
+    {
+      "include": "#macro-call"
+    },
+    {
+      "include": "#line-event"
+    },
+    {
+      "include": "#line-ease"
+    },
+    {
+      "include": "#directive-copy"
+    },
+    {
+      "include": "#directive-copy-arg"
+    },
+    {
+      "include": "#directive-line"
+    },
+    {
+      "include": "#directive-line-father"
+    },
+    {
+      "include": "#directive-line-attr"
+    },
+    {
+      "include": "#directive-meta"
+    },
+    {
+      "include": "#directive-meta-key"
+    },
+    {
+      "include": "#directive-use"
+    },
+    {
+      "include": "#directive-grid"
+    },
+    {
+      "include": "#directive-sec"
+    },
+    {
+      "include": "#directive-import"
+    },
+    {
+      "include": "#directive-plain"
+    },
+    {
+      "include": "#block-rep"
+    },
+    {
+      "include": "#block-layer"
+    },
+    {
+      "include": "#braces"
+    },
+    {
+      "include": "#time"
+    },
+    {
+      "include": "#relative-time"
+    },
+    {
+      "include": "#note"
+    },
+    {
+      "include": "#note-hitsound"
+    },
+    {
+      "include": "#note-attr-tint-hit"
+    },
+    {
+      "include": "#note-attr"
+    },
+    {
+      "include": "#note-flag"
+    },
+    {
+      "include": "#note-hold"
+    },
+    {
+      "include": "#sequence"
+    },
+    {
+      "include": "#variable"
+    },
+    {
+      "include": "#math-fn"
+    },
+    {
+      "include": "#math-const"
+    },
+    {
+      "include": "#easing"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#assignment"
+    },
+    {
+      "include": "#slash"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "string": {
+      "name": "string.quoted.double.phil",
+      "match": "\"(?:\\\\.|[^\"\\\\])*\""
+    },
+    "comment": {
+      "name": "comment.line.number-sign.phil",
+      "match": "#.*"
+    },
+    "macro-def": {
+      "name": "meta.function.definition.phil",
+      "begin": "(she:\\()\\s*([A-Za-z_]\\w*)\\s*([^)\\n]*)\\)\\s*\\{",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.macro.phil"
+        },
+        "2": {
+          "name": "entity.name.function.phil"
+        },
+        "3": {
+          "name": "variable.parameter.phil"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.phil"
+        }
+      },
+      "patterns": [
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "macro-call": {
+      "begin": "(she:\\()\\s*([A-Za-z_]\\w*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.macro.phil"
+        },
+        "2": {
+          "name": "entity.name.function.phil"
+        }
+      },
+      "end": "\\)",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.call.end.phil"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#time"
+        },
+        {
+          "include": "#variable"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "match": "\\b[A-Z]\\w*\\b",
+          "name": "variable.other.line.phil"
+        }
+      ]
+    },
+    "line-event": {
+      "match": "(@)(\\$?[A-Za-z_]\\w*)(\\.)(mv|mx|my|rot|al|sp|sx|sy)\\b",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.decorator.phil"
+        },
+        "2": {
+          "name": "variable.other.line.phil"
+        },
+        "3": {
+          "name": "punctuation.accessor.phil"
+        },
+        "4": {
+          "name": "support.function.channel.phil"
+        }
+      }
+    },
+    "line-ease": {
+      "match": "(@)(\\$?[A-Za-z_]\\w*)(\\.)(ease)\\s+(\\w+)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.decorator.phil"
+        },
+        "2": {
+          "name": "variable.other.line.phil"
+        },
+        "3": {
+          "name": "punctuation.accessor.phil"
+        },
+        "4": {
+          "name": "keyword.control.line-ease.phil"
+        },
+        "5": {
+          "name": "support.constant.easing.phil"
+        }
+      }
+    },
+    "directive-copy": {
+      "match": "(@copy)\\s+([A-Za-z_]\\w*)\\s+(as)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "variable.other.line.phil"
+        },
+        "3": {
+          "name": "keyword.control.phil"
+        },
+        "4": {
+          "name": "variable.other.line.phil"
+        }
+      }
+    },
+    "directive-copy-arg": {
+      "match": "\\b(mirror|dx|dy|dt)(?==)",
+      "name": "support.type.property-name.copy-arg.phil"
+    },
+    "directive-line": {
+      "match": "(@line)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "entity.name.namespace.phil"
+        }
+      }
+    },
+    "directive-line-father": {
+      "match": "\\b(father)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.line-attr.phil"
+        },
+        "2": {
+          "name": "entity.name.namespace.phil"
+        }
+      }
+    },
+    "directive-line-attr": {
+      "match": "\\b(z|father|group|cover|anchor|rotate)(?=[=\\s])",
+      "name": "support.type.property-name.line-attr.phil"
+    },
+    "directive-meta": {
+      "match": "(@meta)\\s+([A-Za-z_]+)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "support.type.property-name.meta.phil"
+        }
+      }
+    },
+    "directive-meta-key": {
+      "match": "\\b(bpm|meter|offset|level|name|charter|composer|song|id|difficulty)(?=[\\s])",
+      "name": "support.type.property-name.meta.phil"
+    },
+    "directive-use": {
+      "match": "(@use)\\s+([A-Za-z_]\\w*)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "variable.other.line.phil"
+        }
+      }
+    },
+    "directive-grid": {
+      "match": "(@grid)\\s+(off|0|\\d+/\\d+|\\d+(?:\\.\\d+)?)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "constant.numeric.phil"
+        }
+      }
+    },
+    "directive-sec": {
+      "match": "(@sec)\\s+(\\+?\\d+(?:\\.\\d+)?)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "constant.numeric.phil"
+        }
+      }
+    },
+    "directive-import": {
+      "match": "(@import)\\s+(\\S+)",
+      "captures": {
+        "1": {
+          "name": "keyword.control.directive.phil"
+        },
+        "2": {
+          "name": "string.unquoted.path.phil"
+        }
+      }
+    },
+    "directive-plain": {
+      "match": "(@)(use|bpm|at|music|grid|sec|ease|import|offset)\\b",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.decorator.phil"
+        },
+        "2": {
+          "name": "keyword.control.directive.phil"
+        }
+      }
+    },
+    "block-rep": {
+      "match": "\\b(rep)\\s+(\\d+)(?:\\s+(as)\\s+([A-Za-z_]\\w*))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.loop.phil"
+        },
+        "2": {
+          "name": "constant.numeric.phil"
+        },
+        "3": {
+          "name": "keyword.control.phil"
+        },
+        "4": {
+          "name": "variable.other.readwrite.phil"
+        }
+      }
+    },
+    "block-layer": {
+      "match": "\\b(layer)\\s+(\\d)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.layer.phil"
+        },
+        "2": {
+          "name": "constant.numeric.phil"
+        }
+      }
+    },
+    "braces": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.block.begin.phil"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.block.end.phil"
+        }
+      },
+      "patterns": [
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "time": {
+      "match": "\\[\\s*\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?\\s*\\]",
+      "name": "constant.numeric.time.phil"
+    },
+    "relative-time": {
+      "match": "(^|\\s)(\\+\\d+(?:\\.\\d+)?)",
+      "captures": {
+        "2": {
+          "name": "constant.numeric.relative.phil"
+        }
+      }
+    },
+    "note": {
+      "match": "(^|\\s)([QWER])(?=\\s*[-0-9(])",
+      "captures": {
+        "2": {
+          "name": "entity.name.tag.note.phil"
+        }
+      }
+    },
+    "note-hitsound": {
+      "match": "(?<=\\s)(h)(\\\"(?:\\\\.|[^\\\"\\\\])*\\\")",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.note-attr.phil"
+        },
+        "2": {
+          "name": "string.quoted.double.phil"
+        }
+      }
+    },
+    "note-attr-tint-hit": {
+      "match": "(?<=\\s|,)(T)(?=[-0-9.(])",
+      "captures": {
+        "1": {
+          "name": "support.type.property-name.note-attr.phil"
+        }
+      }
+    },
+    "note-attr": {
+      "match": "(?<=\\s)(v|y|a|s|f|j|t)(?=[-0-9.(])",
+      "name": "support.type.property-name.note-attr.phil"
+    },
+    "note-flag": {
+      "match": "'|\\?",
+      "name": "keyword.operator.note-flag.phil"
+    },
+    "note-hold": {
+      "match": "(?<=[0-9)])\\+",
+      "name": "keyword.operator.hold.phil"
+    },
+    "sequence": {
+      "match": "(->)|\\b(by)(?=\\d)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.sequence.phil"
+        },
+        "2": {
+          "name": "keyword.operator.sequence.phil"
+        }
+      }
+    },
+    "variable": {
+      "match": "\\$[A-Za-z_]\\w*",
+      "name": "variable.other.readwrite.phil"
+    },
+    "math-fn": {
+      "match": "\\b(sin|cos|abs|floor|ceil|round|sqrt|min|max|log|atan2|pow)\\b",
+      "name": "support.function.math.phil"
+    },
+    "math-const": {
+      "match": "\\b(pi|tau|e)\\b",
+      "name": "constant.language.phil"
+    },
+    "easing": {
+      "match": "(?<=\\s)(iocir|ioqt|iobn|ioel|ocir|icir|ios|ioq|oqt|iqt|ioc|oq5|iq5|oel|iel|obn|ibn|lin|io|oe|ie|ob|ib|o|i)(?=\\s)",
+      "captures": {
+        "1": {
+          "name": "support.constant.easing.phil"
+        }
+      }
+    },
+    "number": {
+      "match": "-?\\d+(?:\\.\\d+)?",
+      "name": "constant.numeric.phil"
+    },
+    "assignment": {
+      "match": "=",
+      "name": "keyword.operator.assignment.phil"
+    },
+    "slash": {
+      "match": "/",
+      "name": "punctuation.separator.note.phil"
+    },
+    "punctuation": {
+      "match": "[()\\[\\],]",
+      "name": "punctuation.separator.phil"
+    }
+  }
+}

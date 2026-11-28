@@ -1,0 +1,54 @@
+{
+  "name": "phil",
+  "displayName": "PhiL",
+  "description": "Syntax highlighting and snippets for PhiL, the text chart language that compiles to RPE json.",
+  "version": "0.1.0",
+  "publisher": "walomosi",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/walomosi/phil.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "phil",
+    "phigros",
+    "rpe",
+    "chart",
+    "rhythm game"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "phil",
+        "aliases": [
+          "PhiL",
+          "phil"
+        ],
+        "extensions": [
+          ".phil"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "phil",
+        "scopeName": "source.phil",
+        "path": "./syntaxes/phil.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "phil",
+        "path": "./snippets/phil.json"
+      }
+    ]
+  }
+}

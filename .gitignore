@@ -5,6 +5,10 @@ __pycache__/
 !examples/fun.json
 !player_src/package.json
 !player_src/package-lock.json
+!editors/vscode/package.json
+!editors/vscode/language-configuration.json
+!editors/vscode/snippets/*.json
+!editors/vscode/syntaxes/*.json
 examples/*_rt.json
 *.pec
 !examples/demo.pec
