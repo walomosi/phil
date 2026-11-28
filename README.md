@@ -35,6 +35,7 @@ python phil.py decompile chart.json -o chart.phil # json back to text
 python phil.py slice chart.json --beats 8:16 --name cut -o lib/cut.phil
 python phil.py build x.phil --phira             # zip that Phira imports locally
 python phil.py editor examples/fun.phil         # opens the editor
+python phil.py sync examples/demo.phil          # source beside the canvas
 ```
 
 Audio is referenced with `@music "track.mp3"`, path relative to the chart file. `--phira` packs it with the images.
@@ -61,6 +62,26 @@ python -m http.server 8123
 Double-clicking the html works too, except `file://` blocks fetch, so you have to drag the json into the page. Judge-line position, rotation and opacity match, and so do note landing points — faster than installing RPE.
 
 The toolbar is for slicing: hold Shift and drag a range on the timeline, pick the judge line and a function name, hit "save to library" and it writes `she:(...)` into the `.phil` you point at. When the browser refuses a file picker it falls back to a download — drag the file back into `lib/`. Want to paste into an existing library instead, use "copy code".
+
+## Source beside the canvas
+
+`python phil.py sync examples/demo.phil` compiles the chart, drops a `demo.map.json` next to it, and opens a two-pane page: the `.phil` on the left, the canvas on the right. Hit play and the line that produced whatever is on screen lights up — a note flashes as it lands, an animation stays lit for the whole span it runs. Click a line to seek the canvas to that beat.
+
+```
+python phil.py sync x.phil                        # port 8126, opens Edge
+python phil.py sync x.phil --port 8130 --no-open
+# http://127.0.0.1:8126/sync.html?chart=examples/demo.json&beat=8
+```
+
+The map is a sidecar, not a root key in the chart: RPE and Phira both choke on unknown keys. Each entry is the 1-based line the note or event came from. A loop points every copy at its template line, a macro body at the call site, an `@copy` at the copy directive — always the line you'd actually go fix.
+
+`editors/vscode/` has a TextMate grammar for `.phil`: directives, time heads, note letters, attributes, easing names, macros and comments all get scopes, plus bracket matching and 18 snippets. Build and install:
+
+```
+cd editors/vscode
+npx @vscode/vsce package --no-dependencies
+code --install-extension phil-0.1.0.vsix
+```
 
 ## Editor
 
@@ -140,7 +161,11 @@ Over 30 judge lines is a hard error — PEC can't hold them.
 
 ## Not verified
 
-The json passes 66 unit tests (field completeness, timeline continuity, coordinate conversion, note properties, macro expansion, expressions, loops, runs, whole-line copy, extended, PEC output, error paths) and positions were eyeballed through `preview.html`. It has never been opened in real RPE — RPE was installed on this machine once and then removed, because the community installer scatters files into the D: root and bundles a JDK.
+The json passes 73 unit tests (field completeness, timeline continuity, coordinate conversion, note properties, macro expansion, expressions, loops, runs, whole-line copy, extended, PEC output, source-line mapping, error paths) and positions were eyeballed through `preview.html`. It has never been opened in real RPE — RPE was installed on this machine once and then removed, because the community installer scatters files into the D: root and bundles a JDK.
+
+`sync.html` was checked with headless Edge screenshots and pixel sampling — note lines, span events, follow scrolling and click-to-seek all line up — not hand-driven in a real window.
+
+The VS Code grammar was validated by tokenizing the six example charts offline (`vscode-textmate` + `oniguruma`, no uncovered lines) and by inspecting the packaged vsix; it has not been installed into a live VS Code. If a scope looks off afterwards, the `name` in `syntaxes/phil.tmLanguage.json` is what to change, and the scope table is in `editors/vscode/README.md`.
 
 First time using it, build an 8-beat throwaway chart and confirm judge-line positions and note heights look right.
 
@@ -154,6 +179,8 @@ test_phil.py   unit tests
 SPEC.md        syntax spec (Chinese)
 CHEATSHEET.md  one-pager: workflow, coordinates, timing, batching, line movement templates (Chinese)
 preview.html   zero-dependency chart preview
+sync.html      code-and-canvas page, fed by `phil sync`
+editors/vscode/  TextMate grammar, snippets, language config for `.phil`
 editor.html    editor front end, zero-dependency (backend lives in phil.py)
 player.html    player page (Phira-style, controls at the bottom)
 player.bundle.js  player bundle, built by esbuild, works offline

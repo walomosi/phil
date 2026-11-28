@@ -303,6 +303,18 @@ n3 / n4 同 n1            Flick / Drag
 
 `preview.html` 直接读 json，按同一套坐标和缓动画判定线与 note，带时间轴。开 http 服务后 `preview.html?chart=examples/demo.json` 会自动载入。BPM 有变速点时，时间显示和播放速度都按 `BPMList` 分段积分。
 
+`phil sync x.phil` 是它加一层源码：编译完在 json 旁边写 `x.map.json`，开 `sync.html` 左右分栏，左边代码右边画布，播到哪高亮哪一行，点行跳拍。
+
+映射记的是原始行号（从 1 数），按最终索引做键：
+
+```
+notes    "线号:note序号"                 → 行号
+events   "线号:事件层:通道:序号"          → 行号
+关键帧   "线号:ext:sx|sy:序号"           → 行号
+```
+
+通道名用 json 里的键（`moveXEvents` / `rotateEvents` / `alphaEvents` / `speedEvents` 等）。宏体里的行一律记成调用行，`rep` 铺开的记成模板行，`@copy` 复制出来的记成 copy 那一行。首尾锚点和补齐段没有来源行，不进映射。之后的东西（改行、加行）会让映射过期，重新 `phil sync` 一次就好。
+
 ## 编谱器
 
 `phil editor x.phil` 起一个本地窗口（默认 8124），左边画布、右边面板：

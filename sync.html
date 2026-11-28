@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<!--
+  Copyright 2026 walomosi
+  Licensed under the Apache License, Version 2.0
+  http://www.apache.org/licenses/LICENSE-2.0
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>PhiL 对照</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    background: #101014; color: #d8d8de; font: 13px/1.6 "Microsoft YaHei", sans-serif;
+  }
+  #bar {
+    display: flex; gap: 14px; align-items: center; flex: 0 0 auto;
+    padding: 8px 14px; background: #1a1a20; border-bottom: 1px solid #2c2c36;
+  }
+  #play {
+    background: #2c2c36; color: #d8d8de; border: 1px solid #3d3d4a;
+    border-radius: 4px; padding: 3px 16px; cursor: pointer; font: inherit;
+  }
+  #play:hover { background: #35353f; }
+  #clock { font-variant-numeric: tabular-nums; color: #8fd3ff; }
+  #beat { font-variant-numeric: tabular-nums; color: #e0af68; }
+  #bar label { color: #8a8a95; }
+  #status { color: #6c6c78; margin-left: auto; font-size: 12px; }
+
+  #split {
+    flex: 1 1 auto; display: grid; grid-template-columns: minmax(300px, 40%) 1fr; min-height: 0;
+  }
+  #code {
+    position: relative; overflow: auto; padding: 6px 0;
+    background: #0c0c10; border-right: 1px solid #2c2c36;
+    font: 12px/20px ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  .row { display: flex; height: 20px; white-space: pre; cursor: pointer; width: max-content; min-width: 100%; }
+  .row:hover { background: #1c1c24; }
+  .row .no {
+    flex: 0 0 52px; text-align: right; padding-right: 10px; color: #45454f;
+    user-select: none; position: sticky; left: 0; background: inherit;
+  }
+  .row .code { flex: 1 1 auto; padding-right: 24px; }
+  .row.hit { background: rgba(122, 162, 247, 0.14); }
+  .row.hit .no { color: #7aa2f7; }
+  .row.active { background: rgba(255, 180, 84, 0.18); }
+  .row.active .no { color: #ffb454; }
+  .is-comment .code { color: #575c67; font-style: italic; }
+  .is-directive .code { color: #7aa2f7; }
+  .is-event .code { color: #9ece6a; }
+  .is-time .code { color: #e0af68; }
+  .is-note .code { color: #7dcfff; }
+  .is-block .code { color: #bb9af7; }
+
+  #stage { border: 0; width: 100%; height: 100%; background: #101014; display: block; }
+  #timeline {
+    flex: 0 0 auto; padding: 4px 14px 8px;
+    background: #1a1a20; border-top: 1px solid #2c2c36;
+  }
+  #seek { width: 100%; }
+  #tip { color: #5e5e68; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <button id="play">播放</button>
+  <span id="clock">0.00 / 0.00</span>
+  <span id="beat">拍 0.00</span>
+  <label><input type="checkbox" id="follow" checked> 跟随</label>
+  <span id="status">正在载入…</span>
+</div>
+<div id="split">
+  <div id="code"></div>
+  <iframe id="stage" title="PhiL preview"></iframe>
+</div>
+<div id="timeline">
+  <input type="range" id="seek" min="0" max="1" step="0.00002" value="0">
+  <div id="tip">点代码行跳到那一拍；拖时间轴，左边跟着走。</div>
+</div>
+<script>
+const el = (id) => document.getElementById(id);
+const codeBox = el('code');
+const iframe = el('stage');
+const seek = el('seek');
+const btnPlay = el('play');
+const clockLabel = el('clock');
+const beatLabel = el('beat');
+const statusLabel = el('status');
+const followBox = el('follow');
+
+const params = new URLSearchParams(location.search);
+const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
+
+const chartPath = params.get('chart');
+const mapPath = params.get('map') || (chartPath ? chartPath.replace(/\.json$/i, '.map.json') : '');
+const srcPath = params.get('src') || (chartPath ? chartPath.replace(/\.json$/i, '.phil') : '');
+
+const beatValue = (arr) => arr[0] + arr[1] / arr[2];
+const FIELD = {
+  mx: 'moveXEvents', my: 'moveYEvents', rot: 'rotateEvents',
+  al: 'alphaEvents', sp: 'speedEvents',
+};
+// 拍点前后多大一圈算"正在经过"。0.35 拍大约是一个十六分音符加空气，
+// 拖时间轴时相邻两三个 note 会一起亮，正好看出这一段是几行写出来的。
+const WINDOW = 0.35;
+
+let chart = null;
+let map = null;
+let rows = [];
+let noteIndex = [];
+let eventIndex = [];
+let lineBeats = new Map();
+let lit = [];
+let playing = false;
+let currentBeat = 0;
+let lastKey = '';
+let lastScrollLine = 0;
+let announced = false;
+
+function classify(text) {
+  const t = text.trim();
+  if (!t) return '';
+  if (t.startsWith('#')) return 'is-comment';
+  if (/^@[A-Za-z_$][\w$]*\.(mv|mx|my|rot|al|sp|sx|sy|ease)\b/.test(t)) return 'is-event';
+  if (/^@(meta|line|use|bpm|at|music|grid|sec|ease|copy|import|offset)\b/.test(t)) return 'is-directive';
+  if (/^\[\s*\d/.test(t)) return 'is-time';
+  if (/^[QWER]/.test(t)) return 'is-note';
+  if (t.startsWith('rep') || t.startsWith('layer') || t.startsWith('she:') || t === '}' || t.endsWith('{')) return 'is-block';
+  return '';
+}
+
+// 一行一个 div，不做语法着色，只按行首判断这是哪类句子。
+// 3500 行也就一万个节点，Chrome 滚起来没压力，所以没上虚拟列表。
+function renderSource(text) {
+  const lines = text.split('\n');
+  const frag = document.createDocumentFragment();
+  rows = new Array(lines.length);
+  lines.forEach((line, i) => {
+    const row = document.createElement('div');
+    row.className = 'row ' + classify(line);
+    row.dataset.line = String(i + 1);
+    const no = document.createElement('span');
+    no.className = 'no';
+    no.textContent = String(i + 1);
+    const code = document.createElement('span');
+    code.className = 'code';
+    code.textContent = line.length ? line : ' ';
+    row.append(no, code);
+    frag.append(row);
+    rows[i] = row;
+  });
+  codeBox.replaceChildren(frag);
+}
+
+function remember(line, beat) {
+  const list = lineBeats.get(line);
+  if (!list) lineBeats.set(line, [beat]);
+  else if (list[list.length - 1] !== beat) list.push(beat);
+}
+
+function buildIndex() {
+  noteIndex = [];
+  eventIndex = [];
+  lineBeats = new Map();
+
+  for (const [key, line] of Object.entries(map.notes || {})) {
+    const [li, ni] = key.split(':').map(Number);
+    const note = chart.judgeLineList[li]?.notes?.[ni];
+    if (!note) continue;
+    const beat = beatValue(note.startTime);
+    noteIndex.push({ line, beat });
+    remember(line, beat);
+  }
+
+  for (const [key, line] of Object.entries(map.events || {})) {
+    const parts = key.split(':');
+    const li = Number(parts[0]);
+    let ev;
+    if (parts[1] === 'ext') {
+      const field = parts[2] === 'sx' ? 'scaleXEvents' : 'scaleYEvents';
+      ev = chart.judgeLineList[li]?.extended?.[field]?.[Number(parts[3])];
+    } else {
+      ev = chart.judgeLineList[li]?.eventLayers?.[Number(parts[1])]?.[FIELD[parts[2]]]?.[Number(parts[3])];
+    }
+    if (!ev) continue;
+    const start = beatValue(ev.startTime);
+    eventIndex.push({ line, start, end: beatValue(ev.endTime) });
+    remember(line, start);
+  }
+
+  for (const list of lineBeats.values()) list.sort((a, b) => a - b);
+}
+
+// note 只在自己那拍附近亮；事件按跨度算，正在执行的那一段一直亮着，
+// 这样判定线在画布上动的时候，左边始终停着"这一行动画"。
+// EDGE 是给滑杆量化误差留的余量：value 只有 0~1 五个小数，长谱面换算回拍会偏一点。
+const EDGE = 0.02;
+
+function hitsAt(beat) {
+  const hit = new Set();
+  const active = new Set();
+  for (const n of noteIndex) {
+    if (Math.abs(n.beat - beat) <= WINDOW) hit.add(n.line);
+  }
+  for (const e of eventIndex) {
+    if (e.end - e.start > 1e-6) {
+      if (beat >= e.start - EDGE && beat <= e.end + EDGE) active.add(e.line);
+    } else if (Math.abs(e.start - beat) <= WINDOW) {
+      hit.add(e.line);
+    }
+  }
+  return { hit, active };
+}
+
+function applyHighlights(beat) {
+  const { hit, active } = hitsAt(beat);
+  const key = [...active].sort((a, b) => a - b).join(',') + '|' + [...hit].sort((a, b) => a - b).join(',');
+  if (key === lastKey) return;
+  lastKey = key;
+
+  for (const node of lit) node.classList.remove('hit', 'active');
+  lit = [];
+
+  let top = 0;
+  for (const line of active) {
+    const node = rows[line - 1];
+    if (!node) continue;
+    node.classList.add('active');
+    lit.push(node);
+    if (!top || line < top) top = line;
+  }
+  for (const line of hit) {
+    if (active.has(line)) continue;
+    const node = rows[line - 1];
+    if (!node) continue;
+    node.classList.add('hit');
+    lit.push(node);
+    if (!top || line < top) top = line;
+  }
+
+  if (followBox.checked && top && top !== lastScrollLine) {
+    lastScrollLine = top;
+    const node = rows[top - 1];
+    const target = node.offsetTop - codeBox.clientHeight / 2 + node.offsetHeight / 2;
+    codeBox.scrollTo({ top: Math.max(target, 0), behavior: 'smooth' });
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin) return;
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'phil-beat') {
+    currentBeat = msg.beat;
+    seek.value = String(msg.ratio ?? 0);
+    clockLabel.textContent = `${msg.seconds.toFixed(2)} / ${(msg.total || 0).toFixed(2)}`;
+    beatLabel.textContent = `拍 ${msg.beat.toFixed(2)}`;
+    applyHighlights(msg.beat);
+    if (!announced) {
+      announced = true;
+      const total = chart.judgeLineList.reduce((n, l) => n + l.notes.length, 0);
+      statusLabel.textContent = `${chart.judgeLineList.length} 条线 · ${total} 个 note · ${noteIndex.length} 个带出处`;
+    }
+  } else if (msg.type === 'phil-stop') {
+    playing = false;
+    btnPlay.textContent = '播放';
+  }
+});
+
+btnPlay.addEventListener('click', () => {
+  playing = !playing;
+  btnPlay.textContent = playing ? '暂停' : '播放';
+  iframe.contentWindow?.postMessage({ type: playing ? 'phil-play' : 'phil-pause' }, location.origin);
+});
+
+seek.addEventListener('input', () => {
+  iframe.contentWindow?.postMessage({ type: 'phil-seek-ratio', ratio: Number(seek.value) }, location.origin);
+});
+
+// 点一行跳到它最早能对上的一拍；同一行展开成好几拍（rep、宏）时，
+// 挑离当前播放位置最近的那一次，连点就是在这几次之间翻。
+codeBox.addEventListener('click', (event) => {
+  const row = event.target.closest('.row');
+  if (!row) return;
+  const line = Number(row.dataset.line);
+  const beats = lineBeats.get(line);
+  if (!beats || !beats.length) {
+    statusLabel.textContent = `第 ${line} 行没产出 note 或事件`;
+    return;
+  }
+  const nearest = beats.reduce(
+    (best, b) => (Math.abs(b - currentBeat) < Math.abs(best - currentBeat) ? b : best), beats[0]);
+  iframe.contentWindow?.postMessage({ type: 'phil-seek', beat: nearest }, location.origin);
+});
+
+async function boot() {
+  if (!chartPath) {
+    statusLabel.textContent = '地址要带 ?chart=examples/demo.json';
+    return;
+  }
+  const grab = (path) => fetch(encodePath(path)).then((r) => {
+    if (!r.ok) throw new Error(`${path} 返回 ${r.status}`);
+    return r.text();
+  });
+
+  statusLabel.textContent = '读谱面…';
+  let chartText, mapText, srcText;
+  try {
+    [chartText, mapText, srcText] = await Promise.all([grab(chartPath), grab(mapPath), grab(srcPath)]);
+  } catch (err) {
+    statusLabel.textContent = '缺文件：' + err.message + '（先跑 phil build，会顺带写出 .map.json）';
+    return;
+  }
+
+  chart = JSON.parse(chartText);
+  map = JSON.parse(mapText);
+  renderSource(srcText);
+  buildIndex();
+  statusLabel.textContent = `${rows.length} 行源码，载入画面…`;
+
+  iframe.src = `preview.html?chart=${encodeURIComponent(chartPath)}&embed=1`
+    + (Number(params.get('beat')) ? `&beat=${Number(params.get('beat'))}` : '');
+}
+
+boot();
+</script>
+</body>
+</html>

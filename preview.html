@@ -17,13 +17,16 @@
   #time { font-variant-numeric: tabular-nums; color: #8fd3ff; min-width: 90px; }
   input[type=range] { flex: 1; min-width: 200px; }
   .hint { color: #77777f; }
+  /* sync.html 把它当画布用，自己的顶栏已经备好了控制 */
+  body.embed header { display: none; }
+  body.embed #stage { height: 100vh; }
 </style>
 </head>
 <body>
 <header>
   <label>谱面 <input type="file" id="file" accept=".json"></label>
   <button id="play">播放</button>
-  <input type="range" id="seek" min="0" max="1" step="0.001" value="0">
+  <input type="range" id="seek" min="0" max="1" step="0.00001" value="0">
   <span id="time">0.00 / 0.00</span>
   <span class="hint" id="range">Shift 拖时间轴选段</span>
   <label>线 <select id="pline"></select></label>
@@ -310,7 +313,13 @@ function tick(now) {
   seek.value = String(chartEndBeat ? Math.min(next / chartEndBeat, 1) : 0);
   paint();
   if (Number(seek.value) < 1) requestAnimationFrame(tick);
-  else { playing = false; document.getElementById('play').textContent = '播放'; }
+  else {
+    playing = false;
+    document.getElementById('play').textContent = '播放';
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'phil-stop' }, location.origin);
+    }
+  }
 }
 
 function paint() {
@@ -318,6 +327,15 @@ function paint() {
   const seconds = secondsAtBeat(currentBeat());
   render(currentBeat(), seconds);
   timeLabel.textContent = `${seconds.toFixed(2)} / ${total.toFixed(2)}`;
+  if (window.parent !== window) {
+    window.parent.postMessage({
+      type: 'phil-beat',
+      beat: currentBeat(),
+      seconds,
+      total,
+      ratio: chartEndBeat ? currentBeat() / chartEndBeat : 0,
+    }, location.origin);
+  }
 }
 
 function loadChart(payload, name, startBeat = 0) {
@@ -609,7 +627,7 @@ if (inlineNode) {
     .then((payload) => loadChart(payload, autoChart, autoBeat))
     .catch((err) => { statusLabel.textContent = '自动载入失败：' + err.message; });
 
-  if (location.protocol.startsWith('http')) {
+  if (location.protocol.startsWith('http') && !params.has('embed')) {
     let stamp = null;
     setInterval(() => {
       fetch(autoChartUrl, { method: 'HEAD', cache: 'no-store' }).then((r) => {
@@ -620,6 +638,39 @@ if (inlineNode) {
     }, 1500);
   }
 }
+
+// 被 sync.html 套进 iframe 时，这里降级成受控播放器：
+// 父窗口发 phil-seek / phil-play / phil-pause，这边每次重绘把当前拍回传一次。
+if (params.has('embed')) document.body.classList.add('embed');
+
+function setPlaying(on) {
+  if (!chart || playing === on) return;
+  playing = on;
+  document.getElementById('play').textContent = playing ? '暂停' : '播放';
+  if (playing) {
+    lastFrame = performance.now();
+    requestAnimationFrame(tick);
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin) return;
+  const payload = event.data;
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.type === 'phil-seek' && chart) {
+    const ratio = chartEndBeat ? Math.min(Math.max(payload.beat, 0) / chartEndBeat, 1) : 0;
+    seek.value = String(ratio);
+    paint();
+  } else if (payload.type === 'phil-seek-ratio' && chart) {
+    seek.value = String(Math.min(Math.max(payload.ratio, 0), 1));
+    paint();
+  } else if (payload.type === 'phil-play') {
+    setPlaying(true);
+  } else if (payload.type === 'phil-pause') {
+    setPlaying(false);
+  }
+});
+
 </script>
 </body>
 </html>

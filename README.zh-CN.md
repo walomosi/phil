@@ -35,6 +35,7 @@ python phil.py decompile chart.json -o chart.phil # json 反推成文本
 python phil.py slice chart.json --beats 8:16 --name cut -o lib/cut.phil
 python phil.py build x.phil --phira             # 打成 Phira 本地导入认的 zip
 python phil.py editor examples/fun.phil         # 起编谱器窗口
+python phil.py sync examples/demo.phil          # 左边源码右边画布
 ```
 
 音频用 `@music "曲目.mp3"` 引，路径相对谱面文件；`--phira` 会把它和图一起塞进包。变速写 `@bpm 240 @at [4:0]`，位置是小节:拍。事件层写 `layer 2 { ... }`，最多到 4。判定线可以直接写属性 `@line L0 z=3 group=1 cover=0 anchor=0.2,0.8 rotate=0`；note 后缀有 `f`（下落倍率）、`t255,80,80`（染色）、`T`（打击特效染色）、`j`（判定区）、`h"文件"`（打击音）。
@@ -59,6 +60,26 @@ python -m http.server 8123
 双击 html 打开也行，但 `file://` 下 fetch 会被拦，只能在页面里拖 json 进去。判定线的位置、旋转、透明度、note 的落点都能对上，比装 RPE 快。
 
 页头那排是划段用的：按住 Shift 在时间轴上拖一段，挑好判定线和函数名，点「存进函数库」就会弹保存框把 `she:(...)` 写到你指定的 `.phil`。浏览器不给文件选择器的时候退成下载，把文件拖回 `lib/` 效果一样；只想贴到现有库里就先点「复制代码」。
+
+## 源码挨着画布
+
+`python phil.py sync examples/demo.phil` 编译一遍，在 json 旁边写一份 `demo.map.json`，然后开一个左右分栏的页面：左边 `.phil`，右边画布。点播放，屏幕上正在动的东西是哪一行写出来的，那一行就亮。note 落下的瞬间闪一下，动画则整段跑多久就亮多久。点某一行，画布跳到那一拍。
+
+```
+python phil.py sync x.phil                        # 8126 端口，自动开 Edge
+python phil.py sync x.phil --port 8130 --no-open
+# http://127.0.0.1:8126/sync.html?chart=examples/demo.json&beat=8
+```
+
+映射存成旁挂文件而不是塞进 json 根：RPE 和 Phira 都对来路不明的根键不客气。每条记的是 note 或事件来自第几行（从 1 数）。循环铺出来的都指回模板那一行，宏体指回调用那一行，`@copy` 指回 copy 那一行——反正都是你真正要去改的那行。
+
+`editors/vscode/` 是 `.phil` 的 TextMate 语法：指令、时间头、键位、属性、缓动代号、宏、注释都有作用域，另配括号匹配和 18 个片段。打包安装：
+
+```
+cd editors/vscode
+npx @vscode/vsce package --no-dependencies
+code --install-extension phil-0.1.0.vsix
+```
 
 ## 编谱器
 
@@ -139,7 +160,11 @@ npm run build      # esbuild 打 entry.ts，再跑 patch.mjs 改字面量
 
 ## 还没验证的部分
 
-json 过了 66 个单元测试（字段齐、时间链连续、坐标换算、note 属性、宏展开、表达式、循环、序列、整线复制、extended、PEC 输出、错误路径），也用 `preview.html` 渲染核对过位置。但没在真 RPE 里打开——这台机器上装过又卸了，社区包的安装器会往 D 盘根目录撒文件、还捆一个 JDK。
+json 过了 73 个单元测试（字段齐、时间链连续、坐标换算、note 属性、宏展开、表达式、循环、序列、整线复制、extended、PEC 输出、源码行号映射、错误路径），也用 `preview.html` 渲染核对过位置。但没在真 RPE 里打开——这台机器上装过又卸了，社区包的安装器会往 D 盘根目录撒文件、还捆一个 JDK。
+
+`sync.html` 的联动是拿 headless Edge 截图加像素采样验的：note 触发的行、跨度事件覆盖的行、跟随滚动、点行跳转都对上了，没在真浏览器里手点过。
+
+VS Code 扩展只做了离线 tokenize（`vscode-textmate` + `oniguruma`，6 份真实谱面全覆盖）和 vsix 结构校验，没装进真 VS Code 看颜色——装完发现某个作用域偏色，改 `syntaxes/phil.tmLanguage.json` 里对应的 `name` 就行，`README` 里有作用域对照表。
 
 第一次用之前建议先拿一段 8 拍的小谱试一下，确认判定线位置和 note 高度符合预期。
 
@@ -153,6 +178,8 @@ test_phil.py   单元测试
 SPEC.md        语法规范
 CHEATSHEET.md  一页纸速查：编码流程、坐标、时间、批量生成、判定线移动模板
 preview.html   谱面预览器，零依赖
+sync.html      源码和画布左右对照，`phil sync` 用
+editors/vscode/  `.phil` 的语法高亮、片段、语言配置
 editor.html    编谱器前端，零依赖（后端在 phil.py 里）
 player.html    播放器页面（Phira 风格预览，控制条在底部）
 player.bundle.js  播放器打包产物，esbuild 出，离线可用
